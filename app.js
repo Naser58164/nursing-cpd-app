@@ -1062,12 +1062,18 @@ class NursingCPDApp {
         const totalRegistrationsEl = document.getElementById('kpi-total-registrations');
         const totalEventsEl = document.getElementById('kpi-total-events');
         const avgHoursEl = document.getElementById('kpi-avg-hours');
+        const complianceRateEl = document.getElementById('kpi-compliance-rate');
+        const compliantNursesEl = document.getElementById('kpi-compliant-nurses');
+        const totalNursesEl = document.getElementById('kpi-total-nurses');
 
         if (totalStaffEl) totalStaffEl.textContent = kpis.totalStaff || 0;
         if (uniqueParticipantsEl) uniqueParticipantsEl.textContent = kpis.totalParticipants || 0;
         if (totalRegistrationsEl) totalRegistrationsEl.textContent = kpis.totalRegistrations || 0;
         if (totalEventsEl) totalEventsEl.textContent = kpis.totalEvents || 0;
         if (avgHoursEl) avgHoursEl.textContent = kpis.avgCPDHours || 0;
+        if (complianceRateEl) complianceRateEl.textContent = `${kpis.cpdComplianceRate || 0}%`;
+        if (compliantNursesEl) compliantNursesEl.textContent = kpis.compliantNurses || 0;
+        if (totalNursesEl) totalNursesEl.textContent = kpis.totalNurses || 0;
     }
 
     displayDepartmentChart(deptStats) {

@@ -557,6 +557,30 @@ function getDashboardData(filterYear, filterDepartment, filterUnit) {
   }
   var totalParticipants = Object.keys(uniqueParticipants).length;
 
+  // ===== CPD COMPLIANCE RATE (Staff Nurse category only) =====
+  // Per the hospital's approved KPI definition (Nursing Staff CPD Compliance
+  // Rate): Numerator = nurses (Staff Nurse category - see getStaffCategory)
+  // who attended at least one CPD activity within the current filter scope;
+  // Denominator = total nurses in that same scope. Non-nursing staff
+  // (Medical Orderly, Healthcare Assistant, Other/admin) are excluded from
+  // both, per the KPI's Exclusion Criteria. Uses filteredListRows (already
+  // scoped to the selected Department/Unit) and uniqueParticipants (already
+  // scoped to the selected Year/Department/Unit), so this KPI composes with
+  // the same dashboard filters as everything else in this response.
+  var totalNurses = 0;
+  var compliantNurses = 0;
+  for (var i = 0; i < filteredListRows.length; i++) {
+    var rowStaffId = filteredListRows[i][0]; // Column A: Staff ID
+    var rowCategory = getStaffCategory(filteredListRows[i][3]); // Column D: Designation
+    if (rowCategory !== 'Staff Nurse') continue;
+    totalNurses++;
+    if (rowStaffId && uniqueParticipants[rowStaffId]) {
+      compliantNurses++;
+    }
+  }
+  var nonCompliantNurses = totalNurses - compliantNurses;
+  var cpdComplianceRate = totalNurses > 0 ? ((compliantNurses / totalNurses) * 100).toFixed(1) : 0;
+
   // ===== EVENTS PER MONTH =====
   var eventsPerMonth = {};
   for (var i = 1; i < cpdData.length; i++) {
@@ -694,7 +718,11 @@ function getDashboardData(filterYear, filterDepartment, filterUnit) {
       totalEvents: totalEvents,
       totalRegistrations: totalRegistrations,
       totalParticipants: totalParticipants,
-      avgCPDHours: avgCPDHours
+      avgCPDHours: avgCPDHours,
+      totalNurses: totalNurses,
+      compliantNurses: compliantNurses,
+      nonCompliantNurses: nonCompliantNurses,
+      cpdComplianceRate: parseFloat(cpdComplianceRate)
     },
     eventsPerMonth: {
       labels: monthLabels,

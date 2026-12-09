@@ -260,9 +260,18 @@
                         
                         <!-- KPI Cards Row 1 -->
                         <h4 class="mb-3"><i class="fas fa-chart-bar"></i> Key Performance Indicators</h4>
-                        <div class="row mb-4">
-                            <div class="col-md-3">
-                                <div class="card text-white bg-primary mb-3">
+                        <div class="row row-cols-1 row-cols-md-3 row-cols-xl-5 g-3 mb-4">
+                            <div class="col">
+                                <div class="card text-white bg-danger mb-3 h-100">
+                                    <div class="card-body">
+                                        <h5 class="card-title"><i class="fas fa-user-nurse"></i> CPD Compliance Rate</h5>
+                                        <p class="card-text h2" id="kpi-compliance-rate">0%</p>
+                                        <small><span id="kpi-compliant-nurses">0</span> / <span id="kpi-total-nurses">0</span> nurses compliant (Staff Nurse category only)</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col">
+                                <div class="card text-white bg-primary mb-3 h-100">
                                     <div class="card-body">
                                         <h5 class="card-title"><i class="fas fa-users"></i> Total Staff</h5>
                                         <p class="card-text h2" id="kpi-total-staff">0</p>
@@ -270,8 +279,8 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-3">
-                                <div class="card text-white bg-success mb-3">
+                            <div class="col">
+                                <div class="card text-white bg-success mb-3 h-100">
                                     <div class="card-body">
                                         <h5 class="card-title"><i class="fas fa-user-check"></i> Total Participants</h5>
                                         <p class="card-text h2" id="kpi-total-participants">
@@ -281,8 +290,8 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-3">
-                                <div class="card text-white bg-warning mb-3">
+                            <div class="col">
+                                <div class="card text-white bg-warning mb-3 h-100">
                                     <div class="card-body">
                                         <h5 class="card-title"><i class="fas fa-calendar-check"></i> Total Events</h5>
                                         <p class="card-text h2" id="kpi-total-events">0</p>
@@ -290,8 +299,8 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-3">
-                                <div class="card text-white bg-info mb-3">
+                            <div class="col">
+                                <div class="card text-white bg-info mb-3 h-100">
                                     <div class="card-body">
                                         <h5 class="card-title"><i class="fas fa-clock"></i> Avg CPD Hours</h5>
                                         <p class="card-text h2" id="kpi-avg-hours">0</p>
