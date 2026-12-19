@@ -608,13 +608,6 @@
                         <div class="card-body">
                             <form id="cpd-registration-form">
                                 <div class="mb-3">
-                                    <label for="staffId" class="form-label">
-                                        <i class="fas fa-id-badge"></i> Staff ID <span class="text-danger">*</span>
-                                    </label>
-                                    <input type="text" class="form-control" id="staffId" placeholder="Enter Staff ID" required>
-                                    <small class="form-text text-muted" id="staff-id-hint">Enter the Staff ID of the person to register</small>
-                                </div>
-                                <div class="mb-3">
                                     <label for="cpdEvent" class="form-label">
                                         <i class="fas fa-calendar-alt"></i> Select CPD Event <span class="text-danger">*</span>
                                     </label>
@@ -622,14 +615,31 @@
                                         <option value="">Select an upcoming event...</option>
                                     </select>
                                 </div>
-                                
-                                <div id="staff-preview" class="alert alert-info" style="display: none;">
-                                    <h6><i class="fas fa-info-circle"></i> Staff Information</h6>
-                                    <div id="staff-preview-content"></div>
+
+                                <div class="mb-3">
+                                    <label class="form-label">
+                                        <i class="fas fa-users"></i> Participants <span class="text-danger">*</span>
+                                    </label>
+                                    <div class="input-group mb-2">
+                                        <span class="input-group-text"><i class="fas fa-search"></i></span>
+                                        <input type="text" class="form-control" id="staff-search" placeholder="Search staff by name or ID..." oninput="app.filterRegistrationStaffList()">
+                                    </div>
+                                    <div id="staff-checklist" class="border rounded p-2" style="max-height: 260px; overflow-y: auto;">
+                                        <div class="text-muted small">Loading staff list...</div>
+                                    </div>
+                                    <small class="form-text text-muted">Select one or more participants above to register them all for the same event.</small>
                                 </div>
 
+                                <div class="mb-3">
+                                    <label for="staffIdsText" class="form-label">Or enter Staff ID(s)</label>
+                                    <textarea class="form-control" id="staffIdsText" rows="2" placeholder="e.g. S001, S002, S003 (comma or newline separated)" oninput="app.updateSelectedParticipantsCount()"></textarea>
+                                    <small class="form-text text-muted" id="staff-id-hint">You can combine this with the selections above.</small>
+                                </div>
+
+                                <div id="participants-selected-count" class="alert alert-secondary py-2 mb-3" style="display: none;"></div>
+
                                 <button type="submit" class="btn btn-primary btn-lg">
-                                    <i class="fas fa-paper-plane"></i> Submit Registration
+                                    <i class="fas fa-paper-plane"></i> Register Selected Participants
                                 </button>
                                 <div id="form-message" class="mt-3"></div>
                             </form>
@@ -1016,6 +1026,9 @@
                     app.loadDashboard();
                 } else if (sectionId === 'leaders') {
                     app.loadLeaders();
+                } else if (sectionId === 'registration' && !window.registrationStaffListLoaded) {
+                    window.registrationStaffListLoaded = true;
+                    app.loadRegistrationStaffList();
                 }
             });
         });
@@ -1059,6 +1072,9 @@
                     this.loadDashboard();
                 } else if (targetSection === 'leaders') {
                     this.loadLeaders();
+                } else if (targetSection === 'registration' && !window.registrationStaffListLoaded) {
+                    window.registrationStaffListLoaded = true;
+                    this.loadRegistrationStaffList();
                 }
             };
         }
