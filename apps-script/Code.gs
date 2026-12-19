@@ -25,6 +25,8 @@ function doGet(e) {
         return getStaffDetails(e.parameter.staffId);
       case 'getStaffByDepartment':
         return getStaffByDepartment(e.parameter.department);
+      case 'getAllStaff':
+        return getAllStaff();
       case 'getBoardOfLeaders':
         return getBoardOfLeaders();
       case 'getAnnouncements':
@@ -56,6 +58,10 @@ function doPost(e) {
   try {
     if (action === 'registerStaff') {
       return registerStaff(e);
+    }
+
+    if (action === 'registerMultipleStaff') {
+      return registerMultipleStaff(e);
     }
 
     return createResponse({
@@ -252,6 +258,158 @@ function registerStaff(e) {
   });
 }
 
+/**
+ * Register several staff members for the same CPD event in one request, so
+ * an admin doesn't have to submit the form once per participant.
+ *
+ * e.parameter.eventId: the event to register everyone for.
+ * e.parameter.staffIds: comma-separated Staff IDs. Duplicates within the
+ * list are de-duplicated; each ID is validated and checked for an existing
+ * registration independently, so one invalid or already-registered ID
+ * doesn't block the rest of the batch - it's just reported as skipped in
+ * the per-participant results.
+ */
+function registerMultipleStaff(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var registrationSheet = ss.getSheetByName('registration');
+  var listSheet = ss.getSheetByName('List');
+  var cpdSheet = ss.getSheetByName('CPD');
+
+  if (!registrationSheet) {
+    return createResponse({
+      success: false,
+      message: 'Registration sheet not found. Please create a sheet named "registration"'
+    });
+  }
+
+  if (!listSheet) {
+    return createResponse({
+      success: false,
+      message: 'List sheet not found. Please create a sheet named "List"'
+    });
+  }
+
+  var eventId = e.parameter.eventId;
+  var staffIdsParam = e.parameter.staffIds;
+
+  if (!eventId || !staffIdsParam) {
+    return createResponse({
+      success: false,
+      message: 'Event ID and at least one Staff ID are required'
+    });
+  }
+
+  // Parse and de-duplicate the requested Staff IDs, preserving order.
+  var seenId = {};
+  var staffIds = [];
+  staffIdsParam.toString().split(',').forEach(function(raw) {
+    var id = raw.toString().trim();
+    if (id && !seenId[id]) {
+      seenId[id] = true;
+      staffIds.push(id);
+    }
+  });
+
+  if (staffIds.length === 0) {
+    return createResponse({
+      success: false,
+      message: 'At least one valid Staff ID is required'
+    });
+  }
+
+  // Staff ID -> info lookup from the List sheet.
+  var staffData = listSheet.getDataRange().getValues();
+  var staffById = {};
+  for (var i = 1; i < staffData.length; i++) {
+    var sid = staffData[i][0];
+    if (sid) {
+      staffById[sid.toString()] = {
+        name: staffData[i][1] || '',
+        email: staffData[i][8] || '',
+        department: staffData[i][5] || '',
+        unit: staffData[i][6] || ''
+      };
+    }
+  }
+
+  // Existing registrations for this event, to catch duplicates up front.
+  var registrationData = registrationSheet.getDataRange().getValues();
+  var alreadyRegistered = {};
+  for (var i = 1; i < registrationData.length; i++) {
+    if (registrationData[i][2] === eventId && registrationData[i][3]) {
+      alreadyRegistered[registrationData[i][3].toString()] = true;
+    }
+  }
+
+  // Event duration, for the CPD hours column.
+  var eventDuration = 0;
+  if (cpdSheet) {
+    var cpdData = cpdSheet.getDataRange().getValues();
+    for (var i = 1; i < cpdData.length; i++) {
+      if (cpdData[i][0] === eventId) {
+        eventDuration = cpdData[i][3] || 0;
+        break;
+      }
+    }
+  }
+
+  // regId numbering mirrors registerStaff(): the Nth registration ever made
+  // gets regId padLeft(N, 4), and registrationSheet.getLastRow() (before any
+  // appends) already equals N for the first new row in this batch.
+  var priorLastRow = registrationSheet.getLastRow();
+  var rowsToAppend = [];
+  var results = [];
+
+  staffIds.forEach(function(staffId) {
+    var info = staffById[staffId];
+    if (!info) {
+      results.push({ staffId: staffId, name: '', status: 'failed', reason: 'Invalid Staff ID' });
+      return;
+    }
+    if (alreadyRegistered[staffId]) {
+      results.push({ staffId: staffId, name: info.name, status: 'failed', reason: 'Already registered for this event' });
+      return;
+    }
+
+    var regId = 'REG' + padLeft(priorLastRow + rowsToAppend.length, 4);
+    rowsToAppend.push([
+      regId,                  // A: Registration ID
+      new Date(),              // B: Timestamp
+      eventId,                 // C: Event ID
+      staffId,                 // D: Staff ID
+      info.name,               // E: Staff Name
+      info.email,              // F: Email
+      info.department,         // G: Department
+      info.unit,               // H: Unit
+      'Confirmed',              // I: Registration Status
+      eventDuration             // J: CPD Hours
+    ]);
+    alreadyRegistered[staffId] = true; // guard against the same ID appearing twice in one batch
+    results.push({ staffId: staffId, name: info.name, status: 'registered', reason: '' });
+  });
+
+  if (rowsToAppend.length > 0) {
+    registrationSheet.getRange(priorLastRow + 1, 1, rowsToAppend.length, rowsToAppend[0].length)
+      .setValues(rowsToAppend);
+
+    if (cpdSheet) {
+      updateEventRegistrationCount(cpdSheet, eventId);
+    }
+  }
+
+  var registeredCount = rowsToAppend.length;
+  var failedCount = results.length - registeredCount;
+
+  return createResponse({
+    success: true,
+    message: registeredCount + ' of ' + results.length + ' participant(s) registered successfully' +
+      (failedCount > 0 ? ', ' + failedCount + ' skipped' : ''),
+    registeredCount: registeredCount,
+    failedCount: failedCount,
+    results: results
+  });
+}
+
 // Get staff details
 function getStaffDetails(staffId) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -340,6 +498,50 @@ function getStaffByDepartment(department) {
       });
     }
   }
+
+  return createResponse({
+    success: true,
+    count: staffList.length,
+    staff: staffList
+  });
+}
+
+/**
+ * Get the full staff roster (Staff ID, name, department, unit, designation),
+ * sorted by name. Used to populate the participant picker for bulk CPD
+ * registration (admins/moderators see everyone; department-restricted
+ * Leaders use getStaffByDepartment instead - see loadRegistrationStaffList
+ * in app.js).
+ */
+function getAllStaff() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var listSheet = ss.getSheetByName('List');
+
+  if (!listSheet) {
+    return createResponse({
+      success: false,
+      message: 'List sheet not found'
+    });
+  }
+
+  var data = listSheet.getDataRange().getValues();
+  var staffList = [];
+
+  for (var i = 1; i < data.length; i++) {
+    var staffId = data[i][0];
+    if (!staffId) continue;
+    staffList.push({
+      staffId: staffId,
+      name: data[i][1] || '',
+      designation: data[i][3] || '',
+      department: data[i][5] || '',
+      unit: data[i][6] || ''
+    });
+  }
+
+  staffList.sort(function(a, b) {
+    return a.name.toString().localeCompare(b.name.toString());
+  });
 
   return createResponse({
     success: true,

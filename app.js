@@ -31,12 +31,6 @@ class NursingCPDApp {
             regForm.addEventListener('submit', (e) => this.handleRegistration(e));
         }
 
-        // Staff ID input - preview staff details
-        const staffIdInput = document.getElementById('staffId');
-        if (staffIdInput) {
-            staffIdInput.addEventListener('blur', () => this.previewStaffDetails());
-        }
-
         // Search and filters
         const searchInput = document.getElementById('search-events');
         if (searchInput) {
@@ -292,7 +286,15 @@ class NursingCPDApp {
         if (select) {
             select.value = eventId;
         }
-        
+
+        // Load the participant checklist if this is the first time the
+        // Registration section has been shown (mirrors the sidebar nav-link
+        // handlers in index.html, which this shortcut bypasses).
+        if (!window.registrationStaffListLoaded) {
+            window.registrationStaffListLoaded = true;
+            this.loadRegistrationStaffList();
+        }
+
         // Scroll to top
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -359,57 +361,155 @@ class NursingCPDApp {
     }
 
     // Registration
+    // ===== Bulk CPD Registration =====
+    // Lets an admin register several participants for the same event in one
+    // submission, via a searchable checklist of staff and/or a free-text
+    // list of Staff IDs - either or both can be used together.
+
+    async loadRegistrationStaffList() {
+        const container = document.getElementById('staff-checklist');
+        if (!container) return;
+
+        const currentUser = authManager.getUser();
+        const isRestricted = !!(currentUser && currentUser.permissions && currentUser.permissions.departmentRestricted);
+
+        try {
+            let staffList = [];
+            if (isRestricted && currentUser.department) {
+                const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_STAFF_BY_DEPARTMENT}&department=${encodeURIComponent(currentUser.department)}`);
+                const data = await response.json();
+                if (data.success && data.staff) staffList = data.staff;
+            } else {
+                const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_ALL_STAFF}`);
+                const data = await response.json();
+                if (data.success && data.staff) staffList = data.staff;
+            }
+
+            this.renderRegistrationStaffChecklist(staffList);
+        } catch (error) {
+            console.error('Error loading staff list:', error);
+            container.innerHTML = '<div class="text-danger small">Failed to load staff list. You can still enter Staff IDs manually below.</div>';
+        }
+    }
+
+    renderRegistrationStaffChecklist(staffList) {
+        const container = document.getElementById('staff-checklist');
+        if (!container) return;
+
+        if (!staffList || staffList.length === 0) {
+            container.innerHTML = '<div class="text-muted small">No staff available.</div>';
+            return;
+        }
+
+        container.innerHTML = staffList.map((staff, index) => {
+            const searchKey = `${staff.name || ''} ${staff.staffId || ''}`.toLowerCase();
+            const deptSuffix = staff.department ? ` \u2013 ${this.escapeHtml(staff.department)}` : '';
+            return `
+                <div class="form-check registration-staff-row" data-search="${this.escapeHtml(searchKey)}">
+                    <input class="form-check-input registration-staff-checkbox" type="checkbox" value="${this.escapeHtml(staff.staffId)}" id="reg-staff-${index}" onchange="app.updateSelectedParticipantsCount()">
+                    <label class="form-check-label small" for="reg-staff-${index}">
+                        ${this.escapeHtml(staff.name)} <span class="text-muted">(${this.escapeHtml(staff.staffId)}${deptSuffix})</span>
+                    </label>
+                </div>
+            `;
+        }).join('');
+    }
+
+    filterRegistrationStaffList() {
+        const searchTerm = (document.getElementById('staff-search')?.value || '').toLowerCase().trim();
+        document.querySelectorAll('.registration-staff-row').forEach(row => {
+            const matches = !searchTerm || row.getAttribute('data-search').includes(searchTerm);
+            row.style.display = matches ? '' : 'none';
+        });
+    }
+
+    // Combines checked boxes with manually-typed Staff IDs (comma/newline/
+    // space separated), de-duplicated, preserving the order picked.
+    getSelectedParticipantIds() {
+        const checked = Array.from(document.querySelectorAll('.registration-staff-checkbox:checked')).map(box => box.value);
+        const typed = (document.getElementById('staffIdsText')?.value || '')
+            .split(/[\s,]+/)
+            .map(id => id.trim())
+            .filter(id => id);
+
+        const seen = new Set();
+        const combined = [];
+        [...checked, ...typed].forEach(id => {
+            if (!seen.has(id)) {
+                seen.add(id);
+                combined.push(id);
+            }
+        });
+        return combined;
+    }
+
+    updateSelectedParticipantsCount() {
+        const countEl = document.getElementById('participants-selected-count');
+        if (!countEl) return;
+
+        const count = this.getSelectedParticipantIds().length;
+        if (count === 0) {
+            countEl.style.display = 'none';
+        } else {
+            countEl.style.display = 'block';
+            countEl.innerHTML = `<i class="fas fa-users"></i> ${count} participant${count === 1 ? '' : 's'} selected`;
+        }
+    }
+
     async handleRegistration(e) {
         e.preventDefault();
 
         const eventId = document.getElementById('cpdEvent').value;
-        const staffId = document.getElementById('staffId').value.trim();
         const messageDiv = document.getElementById('form-message');
         const submitBtn = e.target.querySelector('button[type="submit"]');
 
-        // Validation
         if (!eventId) {
             this.showMessage(messageDiv, '<i class="fas fa-exclamation-circle"></i> Please select an event', 'danger');
             return;
         }
 
-        if (!staffId) {
-            this.showMessage(messageDiv, '<i class="fas fa-exclamation-circle"></i> Please enter Staff ID', 'danger');
+        let staffIds = this.getSelectedParticipantIds();
+        if (staffIds.length === 0) {
+            this.showMessage(messageDiv, '<i class="fas fa-exclamation-circle"></i> Please select or enter at least one participant', 'danger');
             return;
         }
 
-        // Check department restriction for Leaders
+        // Department restriction for Leaders: drop any staff outside their
+        // department (with a warning), rather than blocking the whole batch.
         const currentUser = authManager.getUser();
+        let skippedOutsideDept = [];
         if (currentUser && currentUser.permissions && currentUser.permissions.departmentRestricted) {
             try {
-                // Verify staff department matches user's department
-                const staffResponse = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_STAFF}&staffId=${staffId}`);
-                const staffData = await staffResponse.json();
-                
-                if (staffData.success && staffData.staff) {
-                    if (staffData.staff.department !== currentUser.department) {
-                        this.showMessage(messageDiv, 
-                            `<i class="fas fa-exclamation-triangle"></i> <strong>Access Denied:</strong> You can only register staff from your department (${currentUser.department}). This staff member is from ${staffData.staff.department}.`, 
-                            'danger');
-                        return;
-                    }
-                }
+                const checks = await Promise.all(staffIds.map(async (id) => {
+                    const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_STAFF}&staffId=${id}`);
+                    const data = await response.json();
+                    const allowed = !(data.success && data.staff && data.staff.department !== currentUser.department);
+                    return { id, allowed };
+                }));
+                skippedOutsideDept = checks.filter(c => !c.allowed).map(c => c.id);
+                staffIds = checks.filter(c => c.allowed).map(c => c.id);
             } catch (error) {
-                console.error('Error verifying staff department:', error);
+                console.error('Error verifying staff departments:', error);
                 this.showMessage(messageDiv, '<i class="fas fa-times-circle"></i> Error validating staff information', 'danger');
                 return;
             }
         }
 
-        // Disable button and show loading
+        if (staffIds.length === 0) {
+            this.showMessage(messageDiv,
+                `<i class="fas fa-exclamation-triangle"></i> <strong>Access Denied:</strong> All selected staff are outside your department (${this.escapeHtml(currentUser.department)}).`,
+                'danger');
+            return;
+        }
+
         submitBtn.disabled = true;
         submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Submitting...';
 
         try {
             const formData = new URLSearchParams();
-            formData.append('action', CONFIG.ENDPOINTS.REGISTER_STAFF);
+            formData.append('action', CONFIG.ENDPOINTS.REGISTER_MULTIPLE_STAFF);
             formData.append('eventId', eventId);
-            formData.append('staffId', staffId);
+            formData.append('staffIds', staffIds.join(','));
 
             const response = await fetch(CONFIG.API_URL, {
                 method: 'POST',
@@ -422,10 +522,11 @@ class NursingCPDApp {
             const data = await response.json();
 
             if (data.success) {
-                this.showMessage(messageDiv, `<i class="fas fa-check-circle"></i> ${data.message || 'Registration successful!'}`, 'success');
+                this.displayRegistrationResults(messageDiv, data, skippedOutsideDept, currentUser);
                 e.target.reset();
-                document.getElementById('staff-preview').style.display = 'none';
-                
+                document.querySelectorAll('.registration-staff-checkbox:checked').forEach(box => box.checked = false);
+                this.updateSelectedParticipantsCount();
+
                 // Refresh events to update counts
                 setTimeout(() => {
                     this.loadEvents();
@@ -438,78 +539,44 @@ class NursingCPDApp {
             this.showMessage(messageDiv, '<i class="fas fa-times-circle"></i> Registration failed. Please try again.', 'danger');
         } finally {
             submitBtn.disabled = false;
-            submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Registration';
+            submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Register Selected Participants';
         }
     }
 
-    async previewStaffDetails() {
-        const staffId = document.getElementById('staffId').value.trim();
-        const previewDiv = document.getElementById('staff-preview');
-        const previewContent = document.getElementById('staff-preview-content');
+    // Shows a per-participant results table (registered / failed with
+    // reason), since a bulk submission can have mixed outcomes.
+    displayRegistrationResults(container, data, skippedOutsideDept, currentUser) {
+        const rows = (data.results || []).map(r => `
+            <tr class="${r.status === 'registered' ? 'table-success' : 'table-danger'}">
+                <td>${this.escapeHtml(r.staffId)}</td>
+                <td>${this.escapeHtml(r.name || '-')}</td>
+                <td>${r.status === 'registered'
+                    ? '<i class="fas fa-check-circle text-success"></i> Registered'
+                    : `<i class="fas fa-times-circle text-danger"></i> ${this.escapeHtml(r.reason)}`}</td>
+            </tr>
+        `).join('');
 
-        if (!staffId) {
-            previewDiv.style.display = 'none';
-            return;
-        }
+        const skippedRows = (skippedOutsideDept || []).map(id => `
+            <tr class="table-warning">
+                <td>${this.escapeHtml(id)}</td>
+                <td>-</td>
+                <td><i class="fas fa-exclamation-triangle text-warning"></i> Outside your department (${this.escapeHtml(currentUser.department)})</td>
+            </tr>
+        `).join('');
 
-        try {
-            const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_STAFF}&staffId=${staffId}`);
-            const data = await response.json();
+        const hasIssues = data.failedCount > 0 || (skippedOutsideDept && skippedOutsideDept.length > 0);
 
-            if (data.success && data.staff) {
-                const staff = data.staff;
-                
-                // Check department restriction for Leaders
-                const currentUser = authManager.getUser();
-                if (currentUser && currentUser.permissions && currentUser.permissions.departmentRestricted) {
-                    if (staff.department !== currentUser.department) {
-                        previewContent.innerHTML = `
-                            <div class="alert alert-danger mb-0">
-                                <i class="fas fa-exclamation-triangle"></i> 
-                                <strong>Access Denied:</strong> You can only register staff from your department (${this.escapeHtml(currentUser.department)}).
-                                <br>This staff member is from: ${this.escapeHtml(staff.department)}
-                            </div>
-                        `;
-                        previewDiv.className = 'alert alert-danger';
-                        previewDiv.style.display = 'block';
-                        
-                        // Disable submit button
-                        const submitBtn = document.querySelector('#cpd-registration-form button[type="submit"]');
-                        if (submitBtn) {
-                            submitBtn.disabled = true;
-                        }
-                        return;
-                    }
-                }
-                
-                // Staff is valid - show details
-                previewContent.innerHTML = `
-                    <p class="mb-1"><strong><i class="fas fa-user"></i> Name:</strong> ${this.escapeHtml(staff.name)}</p>
-                    <p class="mb-1"><strong><i class="fas fa-building"></i> Department:</strong> ${this.escapeHtml(staff.department)}</p>
-                    <p class="mb-1"><strong><i class="fas fa-hospital"></i> Unit:</strong> ${this.escapeHtml(staff.unit)}</p>
-                    <p class="mb-0"><strong><i class="fas fa-envelope"></i> Email:</strong> ${this.escapeHtml(staff.email)}</p>
-                `;
-                previewDiv.className = 'alert alert-info';
-                previewDiv.style.display = 'block';
-                
-                // Enable submit button
-                const submitBtn = document.querySelector('#cpd-registration-form button[type="submit"]');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                }
-            } else {
-                previewDiv.style.display = 'none';
-                
-                // Enable submit button (will fail validation later if needed)
-                const submitBtn = document.querySelector('#cpd-registration-form button[type="submit"]');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                }
-            }
-        } catch (error) {
-            console.error('Error fetching staff details:', error);
-            previewDiv.style.display = 'none';
-        }
+        container.innerHTML = `
+            <div class="alert alert-${hasIssues ? 'warning' : 'success'}">
+                <i class="fas fa-info-circle"></i> ${this.escapeHtml(data.message)}
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm">
+                    <thead><tr><th>Staff ID</th><th>Name</th><th>Result</th></tr></thead>
+                    <tbody>${rows}${skippedRows}</tbody>
+                </table>
+            </div>
+        `;
     }
 
     // Calendar
