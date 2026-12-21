@@ -27,6 +27,10 @@ function doGet(e) {
         return getStaffByDepartment(e.parameter.department);
       case 'getAllStaff':
         return getAllStaff();
+      case 'getTodaysEventsForAttendance':
+        return getTodaysEventsForAttendance();
+      case 'getEventAttendanceRoster':
+        return getEventAttendanceRoster(e.parameter.eventId, e.parameter.date);
       case 'getBoardOfLeaders':
         return getBoardOfLeaders();
       case 'getAnnouncements':
@@ -62,6 +66,10 @@ function doPost(e) {
 
     if (action === 'registerMultipleStaff') {
       return registerMultipleStaff(e);
+    }
+
+    if (action === 'saveAttendance') {
+      return saveAttendance(e);
     }
 
     return createResponse({
@@ -550,6 +558,241 @@ function getAllStaff() {
   });
 }
 
+// ===== ATTENDANCE TRACKING =====
+// Attendance sheet schema (new, optional sheet - create manually to use this
+// feature): A: AttendanceID, B: Timestamp, C: Event ID, D: Staff ID,
+// E: Date (yyyy-MM-dd - the CPD sheet's single EventDate, since events only
+// span one day), F: Status ("Present"/"Absent"), G: Hours Attended (editable
+// number), H: Marked By.
+
+// Returns today's CPD events (by EventDate, Column C) for the Attendance
+// page - "today" per the script's own timezone, matching formatDate's usage
+// elsewhere (e.g. getUpcomingEvents).
+function getTodaysEventsForAttendance() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var cpdSheet = ss.getSheetByName('CPD');
+  var registrationSheet = ss.getSheetByName('registration');
+
+  if (!cpdSheet) {
+    return createResponse({
+      success: false,
+      message: 'CPD sheet not found. Please create a sheet named "CPD"'
+    });
+  }
+
+  var todayStr = formatDate(new Date());
+
+  var cpdData = cpdSheet.getDataRange().getValues();
+  var registrationData = registrationSheet ? registrationSheet.getDataRange().getValues() : [];
+  var attendanceSheet = ss.getSheetByName('Attendance');
+  var attendanceData = attendanceSheet ? attendanceSheet.getDataRange().getValues() : [];
+
+  var registeredCountByEvent = {};
+  for (var i = 1; i < registrationData.length; i++) {
+    var regEventId = registrationData[i][2]; // Column C: Event ID
+    if (regEventId) registeredCountByEvent[regEventId] = (registeredCountByEvent[regEventId] || 0) + 1;
+  }
+
+  var markedCountByEvent = {};
+  for (var i = 1; i < attendanceData.length; i++) {
+    var attEventId = attendanceData[i][2]; // Column C: Event ID
+    var attDate = attendanceData[i][4]; // Column E: Date
+    if (attEventId && attDate && attDate.toString() === todayStr) {
+      markedCountByEvent[attEventId] = (markedCountByEvent[attEventId] || 0) + 1;
+    }
+  }
+
+  var events = [];
+  for (var i = 1; i < cpdData.length; i++) {
+    var row = cpdData[i];
+    if (!row[0] && !row[1]) continue;
+    if (!row[2]) continue;
+    if (formatDate(new Date(row[2])) !== todayStr) continue;
+
+    events.push({
+      eventId: row[0],
+      eventName: row[1] || 'Untitled Event',
+      eventDate: todayStr,
+      duration: parseFloat(row[3]) || 0,
+      venue: row[10] || '',
+      facilitator: row[11] || '',
+      registeredCount: registeredCountByEvent[row[0]] || 0,
+      markedCount: markedCountByEvent[row[0]] || 0
+    });
+  }
+
+  return createResponse({
+    success: true,
+    date: todayStr,
+    events: events
+  });
+}
+
+// Returns the registered participants for one event plus their attendance
+// status/hours already recorded for the given date (defaults to today).
+function getEventAttendanceRoster(eventId, dateParam) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var registrationSheet = ss.getSheetByName('registration');
+  var cpdSheet = ss.getSheetByName('CPD');
+
+  if (!registrationSheet) {
+    return createResponse({
+      success: false,
+      message: 'Registration sheet not found. Please create a sheet named "registration"'
+    });
+  }
+
+  if (!eventId) {
+    return createResponse({
+      success: false,
+      message: 'Event ID is required'
+    });
+  }
+
+  var dateStr = dateParam ? dateParam.toString().trim() : formatDate(new Date());
+
+  var scheduledHours = 0;
+  if (cpdSheet) {
+    var cpdData = cpdSheet.getDataRange().getValues();
+    for (var i = 1; i < cpdData.length; i++) {
+      if (cpdData[i][0] === eventId) {
+        scheduledHours = parseFloat(cpdData[i][3]) || 0;
+        break;
+      }
+    }
+  }
+
+  var registrationData = registrationSheet.getDataRange().getValues();
+  var roster = [];
+  for (var i = 1; i < registrationData.length; i++) {
+    if (registrationData[i][2] !== eventId) continue; // Column C: Event ID
+    roster.push({
+      staffId: registrationData[i][3], // Column D: Staff ID
+      name: registrationData[i][4] || '', // Column E: Staff Name
+      department: registrationData[i][6] || '', // Column G: Department
+      unit: registrationData[i][7] || '', // Column H: Unit
+      status: '',
+      hoursAttended: 0
+    });
+  }
+
+  var attendanceSheet = ss.getSheetByName('Attendance');
+  if (attendanceSheet) {
+    var attendanceData = attendanceSheet.getDataRange().getValues();
+    var attendanceByStaffId = {};
+    for (var i = 1; i < attendanceData.length; i++) {
+      var row = attendanceData[i];
+      if (row[2] !== eventId) continue; // Column C: Event ID
+      if (!row[4] || row[4].toString() !== dateStr) continue; // Column E: Date
+      attendanceByStaffId[row[3]] = { // Column D: Staff ID
+        status: row[5] || '', // Column F: Status
+        hoursAttended: parseFloat(row[6]) || 0 // Column G: Hours Attended
+      };
+    }
+    roster.forEach(function(person) {
+      var recorded = attendanceByStaffId[person.staffId];
+      if (recorded) {
+        person.status = recorded.status;
+        person.hoursAttended = recorded.hoursAttended;
+      }
+    });
+  }
+
+  return createResponse({
+    success: true,
+    eventId: eventId,
+    date: dateStr,
+    scheduledHours: scheduledHours,
+    roster: roster
+  });
+}
+
+// Saves (inserts or updates) attendance records for one event/date. Expects
+// e.parameter.records as a JSON string: [{staffId, status, hours}, ...].
+function saveAttendance(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var attendanceSheet = ss.getSheetByName('Attendance');
+
+  if (!attendanceSheet) {
+    return createResponse({
+      success: false,
+      message: 'Attendance sheet not found. Please create a sheet named "Attendance" with columns: ' +
+        'AttendanceID, Timestamp, Event ID, Staff ID, Date, Status, Hours Attended, Marked By'
+    });
+  }
+
+  var eventId = e.parameter.eventId;
+  var dateStr = e.parameter.date ? e.parameter.date.toString().trim() : formatDate(new Date());
+  var markedBy = e.parameter.markedBy || '';
+  var recordsParam = e.parameter.records;
+
+  if (!eventId || !recordsParam) {
+    return createResponse({
+      success: false,
+      message: 'Event ID and attendance records are required'
+    });
+  }
+
+  var records;
+  try {
+    records = JSON.parse(recordsParam);
+  } catch (err) {
+    return createResponse({
+      success: false,
+      message: 'Invalid records payload'
+    });
+  }
+
+  if (!records || records.length === 0) {
+    return createResponse({
+      success: false,
+      message: 'At least one attendance record is required'
+    });
+  }
+
+  var attendanceData = attendanceSheet.getDataRange().getValues();
+  var rowIndexByKey = {}; // "eventId|staffId|date" -> 1-based sheet row number
+  for (var i = 1; i < attendanceData.length; i++) {
+    var row = attendanceData[i];
+    var key = row[2] + '|' + row[3] + '|' + (row[4] ? row[4].toString() : '');
+    rowIndexByKey[key] = i + 1; // sheet rows are 1-indexed
+  }
+
+  var priorLastRow = attendanceSheet.getLastRow();
+  var rowsToAppend = [];
+  var now = new Date();
+  var savedCount = 0;
+
+  records.forEach(function(record) {
+    var staffId = (record.staffId || '').toString().trim();
+    if (!staffId) return;
+    var status = (record.status || '').toString().trim();
+    var hours = parseFloat(record.hours) || 0;
+    var key = eventId + '|' + staffId + '|' + dateStr;
+    var existingRow = rowIndexByKey[key];
+
+    if (existingRow) {
+      attendanceSheet.getRange(existingRow, 2, 1, 6).setValues([[now, eventId, staffId, dateStr, status, hours]]);
+      attendanceSheet.getRange(existingRow, 8).setValue(markedBy);
+    } else {
+      var attendanceId = 'ATT' + padLeft(priorLastRow + rowsToAppend.length, 4);
+      rowsToAppend.push([attendanceId, now, eventId, staffId, dateStr, status, hours, markedBy]);
+    }
+    savedCount++;
+  });
+
+  if (rowsToAppend.length > 0) {
+    attendanceSheet.getRange(priorLastRow + 1, 1, rowsToAppend.length, rowsToAppend[0].length)
+      .setValues(rowsToAppend);
+  }
+
+  return createResponse({
+    success: true,
+    message: savedCount + ' attendance record(s) saved',
+    savedCount: savedCount
+  });
+}
+
 /**
  * Strips periods, quote characters (straight and curly), and all whitespace,
  * then upper-cases - so Designation values that only differ in punctuation
@@ -759,29 +1002,60 @@ function getDashboardData(filterYear, filterDepartment, filterUnit) {
   }
   var totalParticipants = Object.keys(uniqueParticipants).length;
 
-  // ===== CPD COMPLIANCE RATE (Staff Nurse category only) =====
-  // Per the hospital's approved KPI definition (Nursing Staff CPD Compliance
-  // Rate): Numerator = nurses (Staff Nurse category - see getStaffCategory)
-  // who attended at least one CPD activity within the current filter scope;
-  // Denominator = total nurses in that same scope. Non-nursing staff
-  // (Medical Orderly, Healthcare Assistant, Other/admin) are excluded from
-  // both, per the KPI's Exclusion Criteria. Uses filteredListRows (already
-  // scoped to the selected Department/Unit) and uniqueParticipants (already
-  // scoped to the selected Year/Department/Unit), so this KPI composes with
-  // the same dashboard filters as everything else in this response.
-  var totalNurses = 0;
-  var compliantNurses = 0;
-  for (var i = 0; i < filteredListRows.length; i++) {
-    var rowStaffId = filteredListRows[i][0]; // Column A: Staff ID
-    var rowCategory = getStaffCategory(filteredListRows[i][3]); // Column D: Designation
-    if (rowCategory !== 'Staff Nurse') continue;
-    totalNurses++;
-    if (rowStaffId && uniqueParticipants[rowStaffId]) {
-      compliantNurses++;
+  // ===== CPD COMPLIANCE RATE (Staff Nurse category only, hours-based) =====
+  // Per the updated KPI formula: Attendance Compliance Rate (%) = Total
+  // Actual Attendance Hours / (Number of Registered Employees x Total
+  // Scheduled Hours) x 100. Computed as a single ratio of sums across every
+  // in-scope event (sum of actual hours over sum of max-possible hours), not
+  // an average of per-event percentages. Still Staff Nurse category only,
+  // per the KPI's Exclusion Criteria. cpdData/registrationData here are
+  // already scoped to the selected Year/Department/Unit, so this KPI
+  // composes with the same dashboard filters as everything else in this
+  // response.
+  var staffCategoryById = {};
+  for (var i = 1; i < listData.length; i++) {
+    var sId = listData[i][0]; // Column A: Staff ID
+    if (sId) staffCategoryById[sId] = getStaffCategory(listData[i][3]); // Column D: Designation
+  }
+
+  var eventDurationById = {};
+  var inScopeEventIds = {};
+  for (var i = 1; i < cpdData.length; i++) {
+    var evId = cpdData[i][0]; // Column A: Event ID
+    if (!evId) continue;
+    eventDurationById[evId] = parseFloat(cpdData[i][3]) || 0; // Column D: Duration (hours)
+    inScopeEventIds[evId] = true;
+  }
+
+  var registeredNurseCountByEvent = {};
+  for (var i = 1; i < registrationData.length; i++) {
+    var regStaffId = registrationData[i][3]; // Column D: Staff ID
+    var regEventId = registrationData[i][2]; // Column C: Event ID
+    if (!regStaffId || !inScopeEventIds[regEventId]) continue;
+    if (staffCategoryById[regStaffId] !== 'Staff Nurse') continue;
+    registeredNurseCountByEvent[regEventId] = (registeredNurseCountByEvent[regEventId] || 0) + 1;
+  }
+
+  var scheduledNurseHours = 0;
+  for (var evId in inScopeEventIds) {
+    var registeredCount = registeredNurseCountByEvent[evId] || 0;
+    scheduledNurseHours += registeredCount * (eventDurationById[evId] || 0);
+  }
+
+  var actualNurseHours = 0;
+  var attendanceSheet = ss.getSheetByName('Attendance');
+  if (attendanceSheet) {
+    var attendanceData = attendanceSheet.getDataRange().getValues();
+    for (var i = 1; i < attendanceData.length; i++) {
+      var attEventId = attendanceData[i][2]; // Column C: Event ID
+      var attStaffId = attendanceData[i][3]; // Column D: Staff ID
+      if (!inScopeEventIds[attEventId]) continue;
+      if (staffCategoryById[attStaffId] !== 'Staff Nurse') continue;
+      actualNurseHours += parseFloat(attendanceData[i][6]) || 0; // Column G: Hours Attended
     }
   }
-  var nonCompliantNurses = totalNurses - compliantNurses;
-  var cpdComplianceRate = totalNurses > 0 ? ((compliantNurses / totalNurses) * 100).toFixed(1) : 0;
+
+  var cpdComplianceRate = scheduledNurseHours > 0 ? ((actualNurseHours / scheduledNurseHours) * 100).toFixed(1) : 0;
 
   // ===== EVENTS PER MONTH =====
   var eventsPerMonth = {};
@@ -921,9 +1195,8 @@ function getDashboardData(filterYear, filterDepartment, filterUnit) {
       totalRegistrations: totalRegistrations,
       totalParticipants: totalParticipants,
       avgCPDHours: avgCPDHours,
-      totalNurses: totalNurses,
-      compliantNurses: compliantNurses,
-      nonCompliantNurses: nonCompliantNurses,
+      actualNurseHours: actualNurseHours,
+      scheduledNurseHours: scheduledNurseHours,
       cpdComplianceRate: parseFloat(cpdComplianceRate)
     },
     eventsPerMonth: {
@@ -1683,6 +1956,7 @@ function getPermissions(role) {
       canModify: true,
       canViewReports: true,
       canViewLeaders: true,
+      canTrackAttendance: true,
       departmentRestricted: false,
       description: 'Full access to all features'
     },
@@ -1695,6 +1969,7 @@ function getPermissions(role) {
       canModify: false,
       canViewReports: true,
       canViewLeaders: true,
+      canTrackAttendance: true,
       departmentRestricted: false,
       description: 'Can review Main Page, Dashboard, and Calendar only'
     },
@@ -1707,6 +1982,7 @@ function getPermissions(role) {
       canModify: false,
       canViewReports: false,
       canViewLeaders: true,
+      canTrackAttendance: false,
       departmentRestricted: true,
       description: 'Can view Main Page, Calendar, and register staff from own department only'
     },
@@ -1719,6 +1995,7 @@ function getPermissions(role) {
       canModify: false,
       canViewReports: false,
       canViewLeaders: false,
+      canTrackAttendance: false,
       description: 'Can only view Main Page'
     }
   };

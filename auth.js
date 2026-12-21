@@ -118,24 +118,29 @@ class AuthManager {
         this.toggleNavItem('nav-calendar', permissions.canViewCalendar);
         this.toggleNavItem('nav-leaders', permissions.canViewLeaders);
         this.toggleNavItem('nav-registration', permissions.canRegister);
-        
+        this.toggleNavItem('nav-attendance', permissions.canTrackAttendance);
+
         // Hide/show sections based on permissions
         if (!permissions.canViewDashboard) {
             this.hideSection('dashboard');
         }
-        
+
         if (!permissions.canViewCalendar) {
             this.hideSection('calendar');
         }
-        
+
         if (!permissions.canViewLeaders) {
             this.hideSection('leaders');
         }
-        
+
         if (!permissions.canRegister) {
             this.hideSection('registration');
         }
-        
+
+        if (!permissions.canTrackAttendance) {
+            this.hideSection('attendance');
+        }
+
         // Show department restriction notice for Leaders
         if (permissions.departmentRestricted && this.currentUser.department) {
             const noticeEl = document.getElementById('dept-restriction-notice');

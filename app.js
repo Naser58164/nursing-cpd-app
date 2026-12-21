@@ -1130,8 +1130,8 @@ class NursingCPDApp {
         const totalEventsEl = document.getElementById('kpi-total-events');
         const avgHoursEl = document.getElementById('kpi-avg-hours');
         const complianceRateEl = document.getElementById('kpi-compliance-rate');
-        const compliantNursesEl = document.getElementById('kpi-compliant-nurses');
-        const totalNursesEl = document.getElementById('kpi-total-nurses');
+        const actualNurseHoursEl = document.getElementById('kpi-actual-nurse-hours');
+        const scheduledNurseHoursEl = document.getElementById('kpi-scheduled-nurse-hours');
 
         if (totalStaffEl) totalStaffEl.textContent = kpis.totalStaff || 0;
         if (uniqueParticipantsEl) uniqueParticipantsEl.textContent = kpis.totalParticipants || 0;
@@ -1139,8 +1139,8 @@ class NursingCPDApp {
         if (totalEventsEl) totalEventsEl.textContent = kpis.totalEvents || 0;
         if (avgHoursEl) avgHoursEl.textContent = kpis.avgCPDHours || 0;
         if (complianceRateEl) complianceRateEl.textContent = `${kpis.cpdComplianceRate || 0}%`;
-        if (compliantNursesEl) compliantNursesEl.textContent = kpis.compliantNurses || 0;
-        if (totalNursesEl) totalNursesEl.textContent = kpis.totalNurses || 0;
+        if (actualNurseHoursEl) actualNurseHoursEl.textContent = kpis.actualNurseHours || 0;
+        if (scheduledNurseHoursEl) scheduledNurseHoursEl.textContent = kpis.scheduledNurseHours || 0;
     }
 
     displayDepartmentChart(deptStats) {
@@ -1583,6 +1583,229 @@ class NursingCPDApp {
             `;
             listEl.appendChild(card);
         });
+    }
+
+    // ===== Attendance Tracking =====
+
+    async loadAttendancePage() {
+        const loadingEl = document.getElementById('attendance-loading');
+        const listEl = document.getElementById('attendance-events-list');
+        const noEventsEl = document.getElementById('no-attendance-events');
+        if (!listEl) return;
+
+        if (loadingEl) loadingEl.style.display = 'block';
+        if (noEventsEl) noEventsEl.style.display = 'none';
+        listEl.innerHTML = '';
+
+        try {
+            const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_TODAYS_ATTENDANCE_EVENTS}`);
+            const data = await response.json();
+
+            if (loadingEl) loadingEl.style.display = 'none';
+
+            if (!data.success) {
+                listEl.innerHTML = `<div class="alert alert-danger"><i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || "Failed to load today's events.")}</div>`;
+                return;
+            }
+
+            const dateEl = document.getElementById('attendance-today-date');
+            if (dateEl) dateEl.textContent = this.formatDate(data.date);
+
+            if (!data.events || data.events.length === 0) {
+                if (noEventsEl) noEventsEl.style.display = 'block';
+                return;
+            }
+
+            this.renderAttendanceEventsList(data.events);
+        } catch (error) {
+            console.error("Error loading today's events for attendance:", error);
+            if (loadingEl) loadingEl.style.display = 'none';
+            listEl.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Failed to load today\'s events.</div>';
+        }
+    }
+
+    renderAttendanceEventsList(events) {
+        const listEl = document.getElementById('attendance-events-list');
+        if (!listEl) return;
+
+        listEl.innerHTML = events.map(event => {
+            const safeId = this.escapeHtml(event.eventId);
+            return `
+                <div class="card mb-3">
+                    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <strong>${this.escapeHtml(event.eventName)}</strong>
+                            <div class="text-muted small">
+                                <i class="fas fa-clock"></i> ${event.duration || 0} hrs
+                                ${event.venue ? ` &middot; <i class="fas fa-map-marker-alt"></i> ${this.escapeHtml(event.venue)}` : ''}
+                                ${event.facilitator ? ` &middot; <i class="fas fa-user"></i> ${this.escapeHtml(event.facilitator)}` : ''}
+                            </div>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-secondary">${event.markedCount || 0} / ${event.registeredCount || 0} marked</span>
+                            <button type="button" class="btn btn-sm btn-primary" onclick="app.toggleAttendanceEventPanel('${safeId}', ${event.duration || 0})">
+                                <i class="fas fa-clipboard-check"></i> Mark Attendance
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body" id="attendance-panel-${safeId}" style="display: none;">
+                        <div class="text-muted small">Loading participants...</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    toggleAttendanceEventPanel(eventId, scheduledHours) {
+        const panel = document.getElementById(`attendance-panel-${eventId}`);
+        if (!panel) return;
+
+        const isHidden = panel.style.display === 'none';
+        panel.style.display = isHidden ? 'block' : 'none';
+
+        if (isHidden && panel.dataset.loaded !== 'true') {
+            this.loadEventAttendanceRoster(eventId, scheduledHours);
+        }
+    }
+
+    async loadEventAttendanceRoster(eventId, scheduledHours) {
+        const panel = document.getElementById(`attendance-panel-${eventId}`);
+        if (!panel) return;
+
+        try {
+            const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_EVENT_ATTENDANCE_ROSTER}&eventId=${encodeURIComponent(eventId)}`);
+            const data = await response.json();
+
+            if (!data.success) {
+                panel.innerHTML = `<div class="alert alert-danger mb-0"><i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to load participants.')}</div>`;
+                return;
+            }
+
+            panel.dataset.loaded = 'true';
+            this.renderEventAttendanceRoster(eventId, data.roster || [], data.scheduledHours || scheduledHours || 0);
+        } catch (error) {
+            console.error('Error loading attendance roster:', error);
+            panel.innerHTML = '<div class="alert alert-danger mb-0"><i class="fas fa-times-circle"></i> Failed to load participants.</div>';
+        }
+    }
+
+    renderEventAttendanceRoster(eventId, roster, scheduledHours) {
+        const panel = document.getElementById(`attendance-panel-${eventId}`);
+        if (!panel) return;
+
+        if (!roster || roster.length === 0) {
+            panel.innerHTML = '<div class="text-muted small mb-0">No confirmed participants for this event yet.</div>';
+            return;
+        }
+
+        const rows = roster.map(person => {
+            const safeStaffId = this.escapeHtml(person.staffId);
+            const status = person.status || '';
+            const hours = (person.hoursAttended && person.hoursAttended !== 0)
+                ? person.hoursAttended
+                : (status === 'Present' ? scheduledHours : 0);
+
+            return `
+                <tr data-staff-id="${safeStaffId}">
+                    <td>${this.escapeHtml(person.name)}</td>
+                    <td class="text-muted small">${this.escapeHtml(person.department)}${person.unit ? ' - ' + this.escapeHtml(person.unit) : ''}</td>
+                    <td>
+                        <select class="form-select form-select-sm attendance-status-select" id="attendance-status-${eventId}-${safeStaffId}"
+                            onchange="app.onAttendanceStatusChange('${eventId}', '${safeStaffId}', this.value, ${scheduledHours})">
+                            <option value="" ${status === '' ? 'selected' : ''}>Not Marked</option>
+                            <option value="Present" ${status === 'Present' ? 'selected' : ''}>Present</option>
+                            <option value="Absent" ${status === 'Absent' ? 'selected' : ''}>Absent</option>
+                        </select>
+                    </td>
+                    <td style="max-width: 100px;">
+                        <input type="number" class="form-control form-control-sm attendance-hours-input" id="attendance-hours-${eventId}-${safeStaffId}"
+                            min="0" step="0.5" value="${hours}">
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        panel.innerHTML = `
+            <div class="table-responsive">
+                <table class="table table-sm align-middle">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Department / Unit</th>
+                            <th>Status</th>
+                            <th>Hours Attended</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
+            <div id="attendance-save-message-${eventId}"></div>
+            <button type="button" class="btn btn-success btn-sm" onclick="app.saveEventAttendance('${eventId}')">
+                <i class="fas fa-save"></i> Save Attendance
+            </button>
+        `;
+    }
+
+    onAttendanceStatusChange(eventId, staffId, status, scheduledHours) {
+        const hoursInput = document.getElementById(`attendance-hours-${eventId}-${staffId}`);
+        if (!hoursInput) return;
+        if (status === 'Present') {
+            hoursInput.value = scheduledHours;
+        } else if (status === 'Absent') {
+            hoursInput.value = 0;
+        }
+    }
+
+    async saveEventAttendance(eventId) {
+        const panel = document.getElementById(`attendance-panel-${eventId}`);
+        const messageDiv = document.getElementById(`attendance-save-message-${eventId}`);
+        if (!panel) return;
+
+        const records = [];
+        panel.querySelectorAll('tr[data-staff-id]').forEach(row => {
+            const staffId = row.getAttribute('data-staff-id');
+            const statusSelect = row.querySelector('.attendance-status-select');
+            const hoursInput = row.querySelector('.attendance-hours-input');
+            const status = statusSelect ? statusSelect.value : '';
+            if (!status) return; // skip rows left as "Not Marked"
+            records.push({
+                staffId,
+                status,
+                hours: hoursInput ? parseFloat(hoursInput.value) || 0 : 0
+            });
+        });
+
+        if (records.length === 0) {
+            if (messageDiv) this.showMessage(messageDiv, '<i class="fas fa-exclamation-circle"></i> Mark at least one participant as Present or Absent before saving.', 'warning');
+            return;
+        }
+
+        const currentUser = authManager.getUser();
+
+        try {
+            const formData = new URLSearchParams();
+            formData.append('action', CONFIG.ENDPOINTS.SAVE_ATTENDANCE);
+            formData.append('eventId', eventId);
+            formData.append('records', JSON.stringify(records));
+            formData.append('markedBy', currentUser ? (currentUser.name || currentUser.staffId || '') : '');
+
+            const response = await fetch(CONFIG.API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: formData.toString()
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+                if (messageDiv) this.showMessage(messageDiv, `<i class="fas fa-check-circle"></i> ${this.escapeHtml(data.message)}`, 'success');
+            } else if (messageDiv) {
+                this.showMessage(messageDiv, `<i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to save attendance.')}`, 'danger');
+            }
+        } catch (error) {
+            console.error('Error saving attendance:', error);
+            if (messageDiv) this.showMessage(messageDiv, '<i class="fas fa-times-circle"></i> Failed to save attendance.', 'danger');
+        }
     }
 
     // Utility Functions
