@@ -103,6 +103,20 @@ A modern web application for managing Continuous Professional Development (CPD) 
 =IF(L2>=M2, "Completed", IF(L2>=M2*0.75, "On Track", "Behind"))
 ```
 
+#### Tab 4: "Attendance" (Attendance Tracking - optional)
+Create this tab only if you want to use the Attendance Tracking page (Admin/Moderator mark daily attendance for today's CPD events, feeding the hours-based CPD Compliance Rate KPI). If this tab doesn't exist, the Attendance page and that KPI simply report no data instead of erroring.
+
+| Column | Header | Description |
+|--------|--------|-------------|
+| A | Attendance ID | Auto-generated (e.g. ATT0001) |
+| B | Timestamp | Auto-filled when marked/updated |
+| C | Event ID | Links to CPD tab |
+| D | Staff ID | From List tab |
+| E | Date | yyyy-MM-dd, the event's own date (CPD events only span one day) |
+| F | Status | Present/Absent |
+| G | Hours Attended | Editable number of hours actually attended |
+| H | Marked By | Name of the Admin/Moderator who recorded it |
+
 ### Step 2: Deploy Google Apps Script
 
 1. In your Google Sheet, go to **Extensions** → **Apps Script**
