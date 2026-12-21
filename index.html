@@ -75,6 +75,20 @@
             width: 3rem;
             height: 3rem;
         }
+        /* Attendance Tracking: hours-input coloring - red/absent, yellow/partial,
+           green/full. No class = not marked yet (default input styling). */
+        .attendance-hours-input.attendance-hours-absent {
+            background-color: #f8d7da;
+            border-color: #dc3545;
+        }
+        .attendance-hours-input.attendance-hours-partial {
+            background-color: #fff3cd;
+            border-color: #ffc107;
+        }
+        .attendance-hours-input.attendance-hours-full {
+            background-color: #d1e7dd;
+            border-color: #198754;
+        }
         @media (max-width: 768px) {
             .sidebar {
                 position: relative;
@@ -767,24 +781,45 @@
                         </div>
                         
                         <div class="row">
-                            <!-- Event Date -->
+                            <!-- Start/End Date -->
                             <div class="col-md-6 mb-3">
-                                <label for="event-date" class="form-label fw-bold">
-                                    Event Date <span class="text-danger">*</span>
+                                <label for="event-start-date" class="form-label fw-bold">
+                                    Start Date <span class="text-danger">*</span>
                                 </label>
-                                <input type="date" class="form-control" id="event-date" required>
+                                <input type="date" class="form-control" id="event-start-date" required
+                                       onchange="app.updateEventDuration()">
                             </div>
-                            
+
+                            <!-- End Date -->
+                            <div class="col-md-6 mb-3">
+                                <label for="event-end-date" class="form-label fw-bold">
+                                    End Date <span class="text-danger">*</span>
+                                </label>
+                                <input type="date" class="form-control" id="event-end-date" required
+                                       onchange="app.updateEventDuration()">
+                                <small class="form-text text-muted">Same as Start Date for a one-day event.</small>
+                            </div>
+                        </div>
+
+                        <div class="row">
                             <!-- Duration -->
                             <div class="col-md-6 mb-3">
                                 <label for="event-duration" class="form-label fw-bold">
                                     Duration (Hours) <span class="text-danger">*</span>
                                 </label>
-                                <input type="number" class="form-control" id="event-duration" required 
+                                <input type="number" class="form-control" id="event-duration" required
                                        min="0.5" step="0.5" placeholder="e.g., 4">
+                                <small class="form-text text-muted">Auto-calculated as days &times; hours/day below &ndash; edit if the actual total differs.</small>
+                            </div>
+
+                            <!-- Hours per Day -->
+                            <div class="col-md-6 mb-3">
+                                <label for="event-hours-per-day" class="form-label fw-bold">Hours per Day</label>
+                                <input type="number" class="form-control" id="event-hours-per-day"
+                                       min="0.5" step="0.5" value="5" onchange="app.updateEventDuration()">
                             </div>
                         </div>
-                        
+
                         <div class="row">
                             <!-- Department -->
                             <div class="col-md-6 mb-3">

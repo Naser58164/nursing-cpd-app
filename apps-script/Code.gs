@@ -1720,11 +1720,18 @@ function createEvent(params) {
 
     // Validation
     if (!params.eventId || !params.eventName || !params.eventDate ||
-        !params.duration || !params.department || !params.maxCapacity ||
-        !params.approvalStatus) {
+        !params.endDate || !params.duration || !params.department ||
+        !params.maxCapacity || !params.approvalStatus) {
       return createResponse({
         success: false,
         message: 'Missing required fields'
+      });
+    }
+
+    if (new Date(params.endDate) < new Date(params.eventDate)) {
+      return createResponse({
+        success: false,
+        message: 'End Date cannot be before Start Date'
       });
     }
 
@@ -1752,7 +1759,8 @@ function createEvent(params) {
       params.approvalStatus,       // Column I: Approval Status
       params.description || '',    // Column J: Description
       params.venue || '',          // Column K: Venue
-      params.facilitator || ''     // Column L: Facilitator
+      params.facilitator || '',    // Column L: Facilitator
+      params.endDate               // Column M: End Date
     ];
 
     // Append new row

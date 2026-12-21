@@ -34,8 +34,8 @@ A modern web application for managing Continuous Professional Development (CPD) 
 |--------|--------|-------------|
 | A | Event ID | Unique identifier (e.g., CPD001) |
 | B | Event Name | Name of CPD activity |
-| C | Event Date | Date (YYYY-MM-DD format) |
-| D | Event Duration | Duration in hours |
+| C | Event Date | Start date (YYYY-MM-DD format) |
+| D | Event Duration | Total duration in hours (days x hours/day, editable) |
 | E | Department | Target department |
 | F | Unit | Target unit |
 | G | Max Capacity | Maximum attendees |
@@ -44,6 +44,7 @@ A modern web application for managing Continuous Professional Development (CPD) 
 | J | Description | Event description |
 | K | Venue | Location |
 | L | Facilitator | Instructor name |
+| M | End Date | End date (YYYY-MM-DD format) - same as Column C for a one-day event |
 
 **Formula for H2 (Current Registrations):**
 ```

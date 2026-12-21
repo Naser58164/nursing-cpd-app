@@ -1710,22 +1710,33 @@ class NursingCPDApp {
                     <td>${this.escapeHtml(person.name)}</td>
                     <td class="text-muted small">${this.escapeHtml(person.department)}${person.unit ? ' - ' + this.escapeHtml(person.unit) : ''}</td>
                     <td>
-                        <select class="form-select form-select-sm attendance-status-select" id="attendance-status-${eventId}-${safeStaffId}"
-                            onchange="app.onAttendanceStatusChange('${eventId}', '${safeStaffId}', this.value, ${scheduledHours})">
-                            <option value="" ${status === '' ? 'selected' : ''}>Not Marked</option>
-                            <option value="Present" ${status === 'Present' ? 'selected' : ''}>Present</option>
-                            <option value="Absent" ${status === 'Absent' ? 'selected' : ''}>Absent</option>
-                        </select>
+                        <div class="btn-group btn-group-sm" role="group">
+                            <button type="button" class="btn btn-outline-success attendance-btn-present ${status === 'Present' ? 'active' : ''}"
+                                onclick="app.setAttendanceStatus('${eventId}', '${safeStaffId}', 'Present', ${scheduledHours})" title="Present">
+                                <i class="fas fa-check"></i>
+                            </button>
+                            <button type="button" class="btn btn-outline-danger attendance-btn-absent ${status === 'Absent' ? 'active' : ''}"
+                                onclick="app.setAttendanceStatus('${eventId}', '${safeStaffId}', 'Absent', ${scheduledHours})" title="Absent">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                        <input type="hidden" class="attendance-status-value" id="attendance-status-${eventId}-${safeStaffId}" value="${status}">
                     </td>
-                    <td style="max-width: 100px;">
+                    <td style="max-width: 110px;">
                         <input type="number" class="form-control form-control-sm attendance-hours-input" id="attendance-hours-${eventId}-${safeStaffId}"
-                            min="0" step="0.5" value="${hours}">
+                            min="0" step="0.5" value="${hours}"
+                            oninput="app.onAttendanceHoursInput('${eventId}', '${safeStaffId}', ${scheduledHours})">
                     </td>
                 </tr>
             `;
         }).join('');
 
         panel.innerHTML = `
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <button type="button" class="btn btn-outline-success btn-sm" onclick="app.markAllPresent('${eventId}', ${scheduledHours})">
+                    <i class="fas fa-check-double"></i> Mark All Present
+                </button>
+            </div>
             <div class="table-responsive">
                 <table class="table table-sm align-middle">
                     <thead>
@@ -1744,16 +1755,66 @@ class NursingCPDApp {
                 <i class="fas fa-save"></i> Save Attendance
             </button>
         `;
+
+        roster.forEach(person => {
+            this.applyAttendanceHoursStyle(eventId, this.escapeHtml(person.staffId), scheduledHours);
+        });
     }
 
-    onAttendanceStatusChange(eventId, staffId, status, scheduledHours) {
+    setAttendanceStatus(eventId, staffId, status, scheduledHours) {
+        const statusInput = document.getElementById(`attendance-status-${eventId}-${staffId}`);
         const hoursInput = document.getElementById(`attendance-hours-${eventId}-${staffId}`);
-        if (!hoursInput) return;
-        if (status === 'Present') {
-            hoursInput.value = scheduledHours;
-        } else if (status === 'Absent') {
-            hoursInput.value = 0;
+        if (!statusInput || !hoursInput) return;
+
+        const cell = statusInput.parentElement;
+        const presentBtn = cell ? cell.querySelector('.attendance-btn-present') : null;
+        const absentBtn = cell ? cell.querySelector('.attendance-btn-absent') : null;
+
+        statusInput.value = status;
+        if (presentBtn) presentBtn.classList.toggle('active', status === 'Present');
+        if (absentBtn) absentBtn.classList.toggle('active', status === 'Absent');
+
+        hoursInput.value = status === 'Present' ? scheduledHours : 0;
+        this.applyAttendanceHoursStyle(eventId, staffId, scheduledHours);
+    }
+
+    onAttendanceHoursInput(eventId, staffId, scheduledHours) {
+        this.applyAttendanceHoursStyle(eventId, staffId, scheduledHours);
+    }
+
+    // Colors the hours input red/yellow/green (absent / present-but-incomplete
+    // / present-with-full-hours) based on the row's current status and hours,
+    // so a moderator can scan a whole roster at a glance.
+    applyAttendanceHoursStyle(eventId, staffId, scheduledHours) {
+        const statusInput = document.getElementById(`attendance-status-${eventId}-${staffId}`);
+        const hoursInput = document.getElementById(`attendance-hours-${eventId}-${staffId}`);
+        if (!statusInput || !hoursInput) return;
+
+        const status = statusInput.value;
+        const hours = parseFloat(hoursInput.value) || 0;
+
+        hoursInput.classList.remove('attendance-hours-absent', 'attendance-hours-partial', 'attendance-hours-full');
+
+        if (status === 'Absent') {
+            hoursInput.classList.add('attendance-hours-absent');
+        } else if (status === 'Present') {
+            if (hours <= 0) {
+                hoursInput.classList.add('attendance-hours-absent');
+            } else if (hours >= scheduledHours) {
+                hoursInput.classList.add('attendance-hours-full');
+            } else {
+                hoursInput.classList.add('attendance-hours-partial');
+            }
         }
+    }
+
+    markAllPresent(eventId, scheduledHours) {
+        const panel = document.getElementById(`attendance-panel-${eventId}`);
+        if (!panel) return;
+        panel.querySelectorAll('tr[data-staff-id]').forEach(row => {
+            const staffId = row.getAttribute('data-staff-id');
+            this.setAttendanceStatus(eventId, staffId, 'Present', scheduledHours);
+        });
     }
 
     async saveEventAttendance(eventId) {
@@ -1764,9 +1825,9 @@ class NursingCPDApp {
         const records = [];
         panel.querySelectorAll('tr[data-staff-id]').forEach(row => {
             const staffId = row.getAttribute('data-staff-id');
-            const statusSelect = row.querySelector('.attendance-status-select');
+            const statusInput = row.querySelector('.attendance-status-value');
             const hoursInput = row.querySelector('.attendance-hours-input');
-            const status = statusSelect ? statusSelect.value : '';
+            const status = statusInput ? statusInput.value : '';
             if (!status) return; // skip rows left as "Not Marked"
             records.push({
                 staffId,
@@ -1855,11 +1916,15 @@ class NursingCPDApp {
         document.getElementById('create-event-form').reset();
         document.getElementById('create-event-message').innerHTML = '';
         
-        // Set default date to tomorrow
+        // Set default Start/End Date to tomorrow (one-day event) and
+        // recompute Duration from the default 5 hrs/day.
         const tomorrow = new Date();
         tomorrow.setDate(tomorrow.getDate() + 1);
-        document.getElementById('event-date').valueAsDate = tomorrow;
-        
+        document.getElementById('event-start-date').valueAsDate = tomorrow;
+        document.getElementById('event-end-date').valueAsDate = tomorrow;
+        document.getElementById('event-hours-per-day').value = 5;
+        this.updateEventDuration();
+
         // Set default expiry date (30 days from now) if exists
         const expiryInput = document.getElementById('announcement-expiry');
         if (expiryInput) {
@@ -1872,7 +1937,26 @@ class NursingCPDApp {
         const modal = new bootstrap.Modal(document.getElementById('createEventModal'));
         modal.show();
     }
-    
+
+    // Recomputes Duration (Hours) from Start/End Date and Hours per Day:
+    // (days inclusive) x hoursPerDay. Admin can still edit the result by hand
+    // afterwards - this only runs again if a date or hours/day field changes.
+    updateEventDuration() {
+        const startVal = document.getElementById('event-start-date').value;
+        const endVal = document.getElementById('event-end-date').value;
+        const durationInput = document.getElementById('event-duration');
+        const hoursPerDayInput = document.getElementById('event-hours-per-day');
+        if (!startVal || !endVal || !durationInput) return;
+
+        const start = new Date(startVal);
+        const end = new Date(endVal);
+        if (end < start) return;
+
+        const days = Math.round((end - start) / (24 * 60 * 60 * 1000)) + 1;
+        const hoursPerDay = parseFloat(hoursPerDayInput ? hoursPerDayInput.value : 5) || 5;
+        durationInput.value = days * hoursPerDay;
+    }
+
     /**
      * Create new CPD event
      */
@@ -1880,10 +1964,13 @@ class NursingCPDApp {
         const messageDiv = document.getElementById('create-event-message');
         
         // Get form values
+        const startDate = document.getElementById('event-start-date').value;
+        const endDate = document.getElementById('event-end-date').value;
         const eventData = {
             eventId: document.getElementById('event-id').value.trim(),
             eventName: document.getElementById('event-name').value.trim(),
-            eventDate: document.getElementById('event-date').value,
+            eventDate: startDate,
+            endDate: endDate,
             duration: document.getElementById('event-duration').value,
             department: document.getElementById('event-department').value.trim(),
             unit: document.getElementById('event-unit').value.trim(),
@@ -1893,15 +1980,20 @@ class NursingCPDApp {
             venue: document.getElementById('event-venue').value.trim(),
             facilitator: document.getElementById('event-facilitator').value.trim()
         };
-        
+
         // Validation
-        if (!eventData.eventId || !eventData.eventName || !eventData.eventDate || 
-            !eventData.duration || !eventData.department || !eventData.maxCapacity || 
-            !eventData.approvalStatus) {
+        if (!eventData.eventId || !eventData.eventName || !eventData.eventDate ||
+            !eventData.endDate || !eventData.duration || !eventData.department ||
+            !eventData.maxCapacity || !eventData.approvalStatus) {
             messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Please fill in all required fields</div>';
             return;
         }
-        
+
+        if (new Date(eventData.endDate) < new Date(eventData.eventDate)) {
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> End Date cannot be before Start Date</div>';
+            return;
+        }
+
         // Show loading
         messageDiv.innerHTML = '<div class="alert alert-info"><i class="fas fa-spinner fa-spin"></i> Creating event...</div>';
         
