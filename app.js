@@ -1654,18 +1654,45 @@ class NursingCPDApp {
         const yearSelect = document.getElementById('attendance-year-select');
         if (!yearSelect) return;
 
+        let years = [];
+
         try {
             const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_ATTENDANCE_YEARS}`);
             const data = await response.json();
-            if (!data.success || !data.years) return;
-
-            const currentValue = yearSelect.value;
-            yearSelect.innerHTML = '<option value="">Select Year...</option>' +
-                data.years.map(y => `<option value="${y}">${y}</option>`).join('');
-            yearSelect.value = currentValue;
+            if (data.success && data.years && data.years.length > 0) {
+                years = data.years;
+            }
         } catch (error) {
             console.error('Error loading attendance years:', error);
         }
+
+        // Fall back to deriving years from the full event list if the
+        // dedicated endpoint isn't available yet (e.g. the Apps Script
+        // backend hasn't been redeployed with it) or simply found none -
+        // searchAttendanceEvents with no filters already returns every
+        // event's own eventDate, so years can be derived from that instead
+        // of leaving the dropdown looking empty with no explanation.
+        if (years.length === 0) {
+            try {
+                const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.SEARCH_ATTENDANCE_EVENTS}`);
+                const data = await response.json();
+                if (data.success && data.events) {
+                    const yearsSet = new Set();
+                    data.events.forEach(event => {
+                        if (event.eventDate) yearsSet.add(parseInt(event.eventDate.toString().substring(0, 4), 10));
+                    });
+                    years = Array.from(yearsSet).sort((a, b) => b - a);
+                }
+            } catch (error) {
+                console.error('Error loading attendance years (fallback):', error);
+            }
+        }
+
+        const currentValue = yearSelect.value;
+        yearSelect.innerHTML = years.length > 0
+            ? '<option value="">Select Year...</option>' + years.map(y => `<option value="${y}">${y}</option>`).join('')
+            : '<option value="">No years found - check that the CPD sheet has events</option>';
+        yearSelect.value = currentValue;
     }
 
     // Loads every event in the chosen year into the Event dropdown, so

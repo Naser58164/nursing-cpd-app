@@ -630,7 +630,7 @@ function getTodaysEventsForAttendance() {
   for (var i = 1; i < attendanceData.length; i++) {
     var attEventId = attendanceData[i][2]; // Column C: Event ID
     var attDate = attendanceData[i][4]; // Column E: Date
-    if (attEventId && attDate && attDate.toString() === todayStr) {
+    if (attEventId && attDate && normalizeDateString(attDate) === todayStr) {
       markedCountByEvent[attEventId] = (markedCountByEvent[attEventId] || 0) + 1;
     }
   }
@@ -703,7 +703,7 @@ function searchAttendanceEvents(search, dateFrom, dateTo) {
     var attEventId = attendanceData[i][2]; // Column C: Event ID
     var attDate = attendanceData[i][4]; // Column E: Date
     if (!attEventId || !attDate) continue;
-    var key = attEventId + '|' + attDate.toString();
+    var key = attEventId + '|' + normalizeDateString(attDate);
     markedCountByEventDate[key] = (markedCountByEventDate[key] || 0) + 1;
   }
 
@@ -778,10 +778,12 @@ function getEventAttendanceRoster(eventId, dateParam) {
     }
   }
 
+  var normalizedEventId = normalizeId(eventId);
+
   var registrationData = registrationSheet.getDataRange().getValues();
   var roster = [];
   for (var i = 1; i < registrationData.length; i++) {
-    if (registrationData[i][2] !== eventId) continue; // Column C: Event ID
+    if (normalizeId(registrationData[i][2]) !== normalizedEventId) continue; // Column C: Event ID
     roster.push({
       staffId: registrationData[i][3], // Column D: Staff ID
       name: registrationData[i][4] || '', // Column E: Staff Name
@@ -798,15 +800,15 @@ function getEventAttendanceRoster(eventId, dateParam) {
     var attendanceByStaffId = {};
     for (var i = 1; i < attendanceData.length; i++) {
       var row = attendanceData[i];
-      if (row[2] !== eventId) continue; // Column C: Event ID
-      if (!row[4] || row[4].toString() !== dateStr) continue; // Column E: Date
-      attendanceByStaffId[row[3]] = { // Column D: Staff ID
+      if (normalizeId(row[2]) !== normalizedEventId) continue; // Column C: Event ID
+      if (!row[4] || normalizeDateString(row[4]) !== dateStr) continue; // Column E: Date
+      attendanceByStaffId[normalizeId(row[3])] = { // Column D: Staff ID
         status: row[5] || '', // Column F: Status
         hoursAttended: parseFloat(row[6]) || 0 // Column G: Hours Attended
       };
     }
     roster.forEach(function(person) {
-      var recorded = attendanceByStaffId[person.staffId];
+      var recorded = attendanceByStaffId[normalizeId(person.staffId)];
       if (recorded) {
         person.status = recorded.status;
         person.hoursAttended = recorded.hoursAttended;
@@ -870,7 +872,7 @@ function saveAttendance(e) {
   var rowIndexByKey = {}; // "eventId|staffId|date" -> 1-based sheet row number
   for (var i = 1; i < attendanceData.length; i++) {
     var row = attendanceData[i];
-    var key = row[2] + '|' + row[3] + '|' + (row[4] ? row[4].toString() : '');
+    var key = normalizeId(row[2]) + '|' + normalizeId(row[3]) + '|' + normalizeDateString(row[4]);
     rowIndexByKey[key] = i + 1; // sheet rows are 1-indexed
   }
 
@@ -884,7 +886,7 @@ function saveAttendance(e) {
     if (!staffId) return;
     var status = (record.status || '').toString().trim();
     var hours = parseFloat(record.hours) || 0;
-    var key = eventId + '|' + staffId + '|' + dateStr;
+    var key = normalizeId(eventId) + '|' + normalizeId(staffId) + '|' + dateStr;
     var existingRow = rowIndexByKey[key];
 
     if (existingRow) {
@@ -2142,6 +2144,42 @@ function formatDate(date) {
   var month = padLeft(date.getMonth() + 1, 2);
   var day = padLeft(date.getDate(), 2);
   return year + '-' + month + '-' + day;
+}
+
+/**
+ * Normalizes any value from the Attendance sheet's Date column (or a date
+ * param passed into these functions) to a plain 'yyyy-MM-dd' string, so
+ * matching never depends on exactly how the cell was written. A cell typed
+ * by hand in Sheets is auto-converted to a real Date object (whose
+ * toString() looks like "Sat Jun 29 2024 00:00:00 GMT..." - never equal to
+ * a 'yyyy-MM-dd' string), while a cell written by saveAttendance() is a
+ * plain 'yyyy-MM-dd' string already. Without this, attendance recorded by
+ * hand (or any value Date-wrapped by Sheets) would silently fail to match
+ * and appear as if it had never been filled in.
+ */
+function normalizeDateString(value) {
+  if (!value) return '';
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    return formatDate(value);
+  }
+  var str = value.toString().trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.substring(0, 10);
+  var parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) return formatDate(parsed);
+  return str;
+}
+
+/**
+ * Normalizes an ID-like value (Event ID, Staff ID) for comparison/keying -
+ * stringifies, trims, and lowercases it. IDs are typed by hand into Sheets
+ * in various places, so a stray trailing space or a different letter case
+ * between where an ID was first entered (List/CPD sheet) and where it was
+ * typed again (a manually-filled Attendance row) is enough for a strict
+ * `===`/object-key match to silently miss, making already-recorded
+ * attendance look blank even though the row is really there.
+ */
+function normalizeId(value) {
+  return (value === null || value === undefined) ? '' : value.toString().trim().toLowerCase();
 }
 
 // Helper function to pad numbers with leading zeros
