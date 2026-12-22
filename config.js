@@ -43,6 +43,7 @@ const CONFIG = {
         GET_STAFF_BY_DEPARTMENT: 'getStaffByDepartment',
         GET_ALL_STAFF: 'getAllStaff',
         GET_TODAYS_ATTENDANCE_EVENTS: 'getTodaysEventsForAttendance',
+        SEARCH_ATTENDANCE_EVENTS: 'searchAttendanceEvents',
         GET_EVENT_ATTENDANCE_ROSTER: 'getEventAttendanceRoster',
         SAVE_ATTENDANCE: 'saveAttendance',
         GET_LEADERS: 'getBoardOfLeaders',

@@ -29,6 +29,8 @@ function doGet(e) {
         return getAllStaff();
       case 'getTodaysEventsForAttendance':
         return getTodaysEventsForAttendance();
+      case 'searchAttendanceEvents':
+        return searchAttendanceEvents(e.parameter.search, e.parameter.dateFrom, e.parameter.dateTo);
       case 'getEventAttendanceRoster':
         return getEventAttendanceRoster(e.parameter.eventId, e.parameter.date);
       case 'getBoardOfLeaders':
@@ -624,6 +626,89 @@ function getTodaysEventsForAttendance() {
   return createResponse({
     success: true,
     date: todayStr,
+    events: events
+  });
+}
+
+// Searches every CPD event (past, today, or future) by name and/or date
+// range, for the Attendance page's "previous events" search/filter - unlike
+// getTodaysEventsForAttendance, this isn't limited to today. Each event's
+// own eventDate is returned (events can have different dates), and
+// markedCount is computed against that event's own date rather than a
+// single shared "today" so past events' already-recorded attendance counts
+// correctly. With no search/date filters given, returns every event,
+// most recent first.
+function searchAttendanceEvents(search, dateFrom, dateTo) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var cpdSheet = ss.getSheetByName('CPD');
+  var registrationSheet = ss.getSheetByName('registration');
+
+  if (!cpdSheet) {
+    return createResponse({
+      success: false,
+      message: 'CPD sheet not found. Please create a sheet named "CPD"'
+    });
+  }
+
+  var searchKey = (search || '').toString().trim().toLowerCase();
+  var fromStr = (dateFrom || '').toString().trim();
+  var toStr = (dateTo || '').toString().trim();
+
+  var cpdData = cpdSheet.getDataRange().getValues();
+  var registrationData = registrationSheet ? registrationSheet.getDataRange().getValues() : [];
+  var attendanceSheet = ss.getSheetByName('Attendance');
+  var attendanceData = attendanceSheet ? attendanceSheet.getDataRange().getValues() : [];
+
+  var registeredCountByEvent = {};
+  for (var i = 1; i < registrationData.length; i++) {
+    var regEventId = registrationData[i][2]; // Column C: Event ID
+    if (regEventId) registeredCountByEvent[regEventId] = (registeredCountByEvent[regEventId] || 0) + 1;
+  }
+
+  // Keyed by "eventId|date" rather than a single shared date, since results
+  // here can span many different event dates.
+  var markedCountByEventDate = {};
+  for (var i = 1; i < attendanceData.length; i++) {
+    var attEventId = attendanceData[i][2]; // Column C: Event ID
+    var attDate = attendanceData[i][4]; // Column E: Date
+    if (!attEventId || !attDate) continue;
+    var key = attEventId + '|' + attDate.toString();
+    markedCountByEventDate[key] = (markedCountByEventDate[key] || 0) + 1;
+  }
+
+  var events = [];
+  for (var i = 1; i < cpdData.length; i++) {
+    var row = cpdData[i];
+    if (!row[0] && !row[1]) continue;
+    if (!row[2]) continue;
+
+    var eventDateStr = formatDate(new Date(row[2]));
+    if (fromStr && eventDateStr < fromStr) continue;
+    if (toStr && eventDateStr > toStr) continue;
+
+    var eventName = row[1] || 'Untitled Event';
+    if (searchKey) {
+      var haystack = (eventName + ' ' + (row[0] || '')).toString().toLowerCase();
+      if (haystack.indexOf(searchKey) === -1) continue;
+    }
+
+    events.push({
+      eventId: row[0],
+      eventName: eventName,
+      eventDate: eventDateStr,
+      duration: parseFloat(row[3]) || 0,
+      venue: row[10] || '',
+      facilitator: row[11] || '',
+      registeredCount: registeredCountByEvent[row[0]] || 0,
+      markedCount: markedCountByEventDate[row[0] + '|' + eventDateStr] || 0
+    });
+  }
+
+  // Most recent event first.
+  events.sort(function(a, b) { return a.eventDate < b.eventDate ? 1 : (a.eventDate > b.eventDate ? -1 : 0); });
+
+  return createResponse({
+    success: true,
     events: events
   });
 }
