@@ -137,6 +137,21 @@
                                 <i class="fas fa-clipboard-check me-2"></i> Attendance
                             </a>
                         </li>
+                        <li class="nav-item" id="nav-manage-events">
+                            <a class="nav-link" href="#" data-section="manage-events">
+                                <i class="fas fa-calendar-check me-2"></i> Manage Events
+                            </a>
+                        </li>
+                        <li class="nav-item" id="nav-manage-staff">
+                            <a class="nav-link" href="#" data-section="manage-staff">
+                                <i class="fas fa-user-plus me-2"></i> Add/Import Staff
+                            </a>
+                        </li>
+                        <li class="nav-item" id="nav-my-cpd-report">
+                            <a class="nav-link" href="#" data-section="my-cpd-report">
+                                <i class="fas fa-id-badge me-2"></i> My CPD Report
+                            </a>
+                        </li>
                         <li class="nav-item" id="nav-leaders">
                             <a class="nav-link" href="#" data-section="leaders">
                                 <i class="fas fa-users me-2"></i> Board of Leaders
@@ -702,6 +717,7 @@
                                     <i class="fas fa-undo"></i> Back to Today's Events
                                 </button>
                             </div>
+                            <div id="attendance-duplicate-id-warning" class="alert alert-warning small mt-2 mb-0" style="display: none;"></div>
                         </div>
                     </div>
 
@@ -716,6 +732,220 @@
 
                     <div id="no-attendance-events" class="alert alert-info" style="display: none;">
                         <i class="fas fa-info-circle"></i> No CPD events are scheduled for today.
+                    </div>
+                </section>
+
+                <!-- Manage Events Section -->
+                <section id="manage-events" class="mb-5">
+                    <h2><i class="fas fa-calendar-check"></i> Manage Events</h2>
+                    <p class="text-muted mb-3">
+                        Browse CPD events by year and edit their details - including giving a duplicated Event ID
+                        (the same course entered more than once with the same code) a unique one.
+                    </p>
+
+                    <div class="row g-2 align-items-end mb-3">
+                        <div class="col-md-3">
+                            <label for="manage-events-year-select" class="form-label small fw-bold mb-1">Year</label>
+                            <select class="form-select form-select-sm" id="manage-events-year-select" onchange="app.onManageEventsYearChange()">
+                                <option value="">Select Year...</option>
+                            </select>
+                        </div>
+                        <div class="col-md-5">
+                            <label for="manage-events-filter" class="form-label small fw-bold mb-1">Filter by Name</label>
+                            <input type="text" class="form-control form-control-sm" id="manage-events-filter"
+                                   placeholder="Type to filter the events list" disabled oninput="app.filterManageEventsTable()">
+                        </div>
+                    </div>
+
+                    <div id="manage-events-loading" class="loading" style="display: none;">
+                        <div class="spinner-border text-primary" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle">
+                            <thead>
+                                <tr>
+                                    <th>Event ID</th>
+                                    <th>Name</th>
+                                    <th>Date</th>
+                                    <th>Duration</th>
+                                    <th>Department / Unit</th>
+                                    <th>Status</th>
+                                    <th>Registered</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="manage-events-tbody"></tbody>
+                        </table>
+                    </div>
+
+                    <div id="no-manage-events" class="alert alert-info">
+                        <i class="fas fa-info-circle"></i> Select a year to see its events.
+                    </div>
+                </section>
+
+                <!-- Add/Import Staff Section -->
+                <section id="manage-staff" class="mb-5">
+                    <h2><i class="fas fa-user-plus"></i> Add/Import Staff</h2>
+                    <p class="text-muted mb-3">Add a single employee, or bulk-import several via CSV using the template below.</p>
+
+                    <div class="row">
+                        <div class="col-md-6 mb-4">
+                            <div class="card h-100">
+                                <div class="card-header"><strong>Add One Employee</strong></div>
+                                <div class="card-body">
+                                    <form id="add-staff-form">
+                                        <div class="mb-2">
+                                            <label class="form-label small fw-bold mb-1">Staff ID *</label>
+                                            <input type="text" class="form-control form-control-sm" id="add-staff-id" required>
+                                        </div>
+                                        <div class="mb-2">
+                                            <label class="form-label small fw-bold mb-1">Name *</label>
+                                            <input type="text" class="form-control form-control-sm" id="add-staff-name" required>
+                                        </div>
+                                        <div class="row">
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Gender</label>
+                                                <select class="form-select form-select-sm" id="add-staff-gender">
+                                                    <option value="">-</option>
+                                                    <option value="Male">Male</option>
+                                                    <option value="Female">Female</option>
+                                                </select>
+                                            </div>
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Designation *</label>
+                                                <input type="text" class="form-control form-control-sm" id="add-staff-designation" required>
+                                            </div>
+                                        </div>
+                                        <div class="row">
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Department *</label>
+                                                <input type="text" class="form-control form-control-sm" id="add-staff-department" required>
+                                            </div>
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Unit</label>
+                                                <input type="text" class="form-control form-control-sm" id="add-staff-unit">
+                                            </div>
+                                        </div>
+                                        <div class="row">
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Institution</label>
+                                                <input type="text" class="form-control form-control-sm" id="add-staff-institution">
+                                            </div>
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Years of Experience</label>
+                                                <input type="number" class="form-control form-control-sm" id="add-staff-experience" min="0" step="0.5">
+                                            </div>
+                                        </div>
+                                        <div class="row">
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Email</label>
+                                                <input type="email" class="form-control form-control-sm" id="add-staff-email">
+                                            </div>
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Phone</label>
+                                                <input type="text" class="form-control form-control-sm" id="add-staff-phone">
+                                            </div>
+                                        </div>
+                                        <div class="row">
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Date Joined</label>
+                                                <input type="date" class="form-control form-control-sm" id="add-staff-date-joined">
+                                            </div>
+                                            <div class="col-md-6 mb-2">
+                                                <label class="form-label small fw-bold mb-1">Required CPD Hours</label>
+                                                <input type="number" class="form-control form-control-sm" id="add-staff-required-hours" min="0" value="20">
+                                            </div>
+                                        </div>
+                                        <div id="add-staff-message" class="mt-2"></div>
+                                        <button type="submit" class="btn btn-success btn-sm mt-2"><i class="fas fa-save"></i> Add Employee</button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6 mb-4">
+                            <div class="card h-100">
+                                <div class="card-header"><strong>Bulk Import via CSV</strong></div>
+                                <div class="card-body">
+                                    <p class="small text-muted">
+                                        Columns (in order): StaffID, Name, Gender, Designation, Institution, Department,
+                                        Unit, YearsOfExperience, Email, Phone, DateJoined, RequiredCPDHours.
+                                        Rows whose Staff ID already exists are skipped, not overwritten.
+                                    </p>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary mb-3" onclick="app.downloadStaffCsvTemplate()">
+                                        <i class="fas fa-download"></i> Download CSV Template
+                                    </button>
+                                    <div class="mb-2">
+                                        <input type="file" class="form-control form-control-sm" id="staff-csv-file" accept=".csv">
+                                    </div>
+                                    <button type="button" class="btn btn-sm btn-primary" onclick="app.uploadStaffCsv()">
+                                        <i class="fas fa-upload"></i> Import CSV
+                                    </button>
+                                    <div id="staff-csv-message" class="mt-2"></div>
+                                    <div id="staff-csv-results" class="mt-2"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- My CPD Report Section -->
+                <section id="my-cpd-report" class="mb-5">
+                    <h2><i class="fas fa-id-badge"></i> My CPD Report</h2>
+                    <p class="text-muted mb-3">Your own CPD activity history - events registered for, attendance status, and CPD hours earned.</p>
+
+                    <div class="row mb-3">
+                        <div class="col-md-4">
+                            <div class="card text-center">
+                                <div class="card-body">
+                                    <h3 id="my-cpd-total-registered">0</h3>
+                                    <p class="text-muted mb-0 small">Events Registered</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card text-center">
+                                <div class="card-body">
+                                    <h3 id="my-cpd-total-attended">0</h3>
+                                    <p class="text-muted mb-0 small">Events Attended</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card text-center">
+                                <div class="card-body">
+                                    <h3 id="my-cpd-total-hours">0</h3>
+                                    <p class="text-muted mb-0 small">CPD Hours Earned</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="my-cpd-report-loading" class="loading">
+                        <div class="spinner-border text-primary" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle">
+                            <thead>
+                                <tr>
+                                    <th>Event</th>
+                                    <th>Date</th>
+                                    <th>Status</th>
+                                    <th>CPD Hours</th>
+                                </tr>
+                            </thead>
+                            <tbody id="my-cpd-report-tbody"></tbody>
+                        </table>
+                    </div>
+
+                    <div id="no-my-cpd-report" class="alert alert-info" style="display: none;">
+                        <i class="fas fa-info-circle"></i> You have no CPD events on record yet.
                     </div>
                 </section>
 
@@ -931,6 +1161,127 @@
         </div>
     </div>
 
+    <!-- Edit CPD Event Modal -->
+    <div class="modal fade" id="editEventModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title"><i class="fas fa-edit"></i> Edit CPD Event</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="edit-event-form">
+                        <input type="hidden" id="edit-event-original-id">
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-id" class="form-label fw-bold">
+                                    Event ID <span class="text-danger">*</span>
+                                </label>
+                                <input type="text" class="form-control" id="edit-event-id" required>
+                                <small class="form-text text-muted">Change this to give a duplicated Event ID a unique value.</small>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-name" class="form-label fw-bold">
+                                    Event Name <span class="text-danger">*</span>
+                                </label>
+                                <input type="text" class="form-control" id="edit-event-name" required>
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-start-date" class="form-label fw-bold">
+                                    Start Date <span class="text-danger">*</span>
+                                </label>
+                                <input type="date" class="form-control" id="edit-event-start-date" required
+                                       onchange="app.updateEditEventDuration()">
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-end-date" class="form-label fw-bold">
+                                    End Date <span class="text-danger">*</span>
+                                </label>
+                                <input type="date" class="form-control" id="edit-event-end-date" required
+                                       onchange="app.updateEditEventDuration()">
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-duration" class="form-label fw-bold">
+                                    Duration (Hours) <span class="text-danger">*</span>
+                                </label>
+                                <input type="number" class="form-control" id="edit-event-duration" required min="0.5" step="0.5">
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-hours-per-day" class="form-label fw-bold">Hours per Day</label>
+                                <input type="number" class="form-control" id="edit-event-hours-per-day" min="0.5" step="0.5" value="5"
+                                       onchange="app.updateEditEventDuration()">
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-department" class="form-label fw-bold">
+                                    Department <span class="text-danger">*</span>
+                                </label>
+                                <input type="text" class="form-control" id="edit-event-department" required>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-unit" class="form-label fw-bold">Unit</label>
+                                <input type="text" class="form-control" id="edit-event-unit">
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-capacity" class="form-label fw-bold">
+                                    Max Capacity <span class="text-danger">*</span>
+                                </label>
+                                <input type="number" class="form-control" id="edit-event-capacity" required min="1">
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-status" class="form-label fw-bold">
+                                    Approval Status <span class="text-danger">*</span>
+                                </label>
+                                <select class="form-select" id="edit-event-status" required>
+                                    <option value="Approved">Approved</option>
+                                    <option value="Pending">Pending</option>
+                                    <option value="Rejected">Rejected</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="edit-event-description" class="form-label fw-bold">Description</label>
+                            <textarea class="form-control" id="edit-event-description" rows="3"></textarea>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-venue" class="form-label fw-bold">Venue</label>
+                                <input type="text" class="form-control" id="edit-event-venue">
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-event-facilitator" class="form-label fw-bold">Facilitator</label>
+                                <input type="text" class="form-control" id="edit-event-facilitator">
+                            </div>
+                        </div>
+
+                        <div id="edit-event-message" class="mt-3"></div>
+                    </form>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                        <i class="fas fa-times"></i> Cancel
+                    </button>
+                    <button type="button" class="btn btn-primary" onclick="app.saveEditedEvent()">
+                        <i class="fas fa-save"></i> Save Changes
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Create Announcement Modal -->
     <div class="modal fade" id="createAnnouncementModal" tabindex="-1">
         <div class="modal-dialog">
@@ -1124,6 +1475,10 @@
                     app.loadRegistrationStaffList();
                 } else if (sectionId === 'attendance') {
                     app.loadAttendancePage();
+                } else if (sectionId === 'manage-events') {
+                    app.loadManageEventsPage();
+                } else if (sectionId === 'my-cpd-report') {
+                    app.loadMyCpdReportPage();
                 }
             });
         });
@@ -1172,6 +1527,10 @@
                     this.loadRegistrationStaffList();
                 } else if (targetSection === 'attendance') {
                     this.loadAttendancePage();
+                } else if (targetSection === 'manage-events') {
+                    this.loadManageEventsPage();
+                } else if (targetSection === 'my-cpd-report') {
+                    this.loadMyCpdReportPage();
                 }
             };
         }

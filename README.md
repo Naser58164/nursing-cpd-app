@@ -104,6 +104,8 @@ A modern web application for managing Continuous Professional Development (CPD) 
 =IF(L2>=M2, "Completed", IF(L2>=M2*0.75, "On Track", "Behind"))
 ```
 
+**Adding staff from the app:** Admin/Moderator can add one employee at a time, or bulk-import several, from the **Add/Import Staff** page. Rows added this way write plain values (not formulas) into columns L (Total CPD Hours, starts at 0) and N (Compliance Status, starts as "Behind") - if your sheet normally fills these via the formulas above, drag them down over the newly-added rows afterwards. The bulk CSV import expects these columns, in this order: `StaffID, Name, Gender, Designation, Institution, Department, Unit, YearsOfExperience, Email, Phone, DateJoined, RequiredCPDHours` (a template with this header and a sample row can be downloaded from the page itself). Rows whose Staff ID already exists in the sheet are skipped, never overwritten.
+
 #### Tab 4: "Attendance" (Attendance Tracking - optional)
 Create this tab only if you want to use the Attendance Tracking page (Admin/Moderator mark daily attendance for today's CPD events, feeding the hours-based CPD Compliance Rate KPI). If this tab doesn't exist, the Attendance page and that KPI simply report no data instead of erroring.
 

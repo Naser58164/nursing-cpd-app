@@ -47,10 +47,14 @@ const CONFIG = {
         SEARCH_ATTENDANCE_EVENTS: 'searchAttendanceEvents',
         GET_EVENT_ATTENDANCE_ROSTER: 'getEventAttendanceRoster',
         SAVE_ATTENDANCE: 'saveAttendance',
+        GET_MY_CPD_REPORT: 'getMyCpdReport',
+        ADD_STAFF: 'addStaff',
+        IMPORT_STAFF_CSV: 'importStaffCsv',
         GET_LEADERS: 'getBoardOfLeaders',
         GET_ANNOUNCEMENTS: 'getAnnouncements',
         UPDATE_PROFILE: 'updateProfile',
         CREATE_EVENT: 'createEvent',
+        UPDATE_EVENT: 'updateEvent',
         CREATE_ANNOUNCEMENT: 'createAnnouncement'
     }
 };
