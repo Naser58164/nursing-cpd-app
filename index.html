@@ -670,31 +670,31 @@
                 <section id="attendance" class="mb-5">
                     <h2><i class="fas fa-clipboard-check"></i> Attendance Tracking</h2>
                     <p class="text-muted mb-3">
-                        Mark attendance for today's CPD events (<span id="attendance-today-date">-</span>), or
-                        search below to update attendance already recorded for a previous event &ndash; its
-                        saved status and hours will be pre-filled.
+                        Mark attendance for today's CPD events (<span id="attendance-today-date">-</span>), or pick a
+                        year and then an event below to update attendance already recorded for a previous event
+                        &ndash; its saved status and hours will be pre-filled.
                     </p>
 
                     <div class="card mb-3">
                         <div class="card-body">
                             <div class="row g-2 align-items-end">
+                                <div class="col-md-3">
+                                    <label for="attendance-year-select" class="form-label small fw-bold mb-1">Year</label>
+                                    <select class="form-select form-select-sm" id="attendance-year-select" onchange="app.onAttendanceYearChange()">
+                                        <option value="">Select Year...</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-5">
+                                    <label for="attendance-event-select" class="form-label small fw-bold mb-1">Event</label>
+                                    <select class="form-select form-select-sm" id="attendance-event-select" disabled onchange="app.onAttendanceEventChange()">
+                                        <option value="">Select a year first...</option>
+                                    </select>
+                                </div>
                                 <div class="col-md-4">
-                                    <label for="attendance-search-term" class="form-label small fw-bold mb-1">Search by Event Name</label>
-                                    <input type="text" class="form-control form-control-sm" id="attendance-search-term"
-                                           placeholder="e.g., Infection Control" onkeydown="if(event.key==='Enter') app.searchAttendanceEvents();">
-                                </div>
-                                <div class="col-md-3">
-                                    <label for="attendance-date-from" class="form-label small fw-bold mb-1">From Date</label>
-                                    <input type="date" class="form-control form-control-sm" id="attendance-date-from">
-                                </div>
-                                <div class="col-md-3">
-                                    <label for="attendance-date-to" class="form-label small fw-bold mb-1">To Date</label>
-                                    <input type="date" class="form-control form-control-sm" id="attendance-date-to">
-                                </div>
-                                <div class="col-md-2 d-flex gap-2">
-                                    <button type="button" class="btn btn-sm btn-primary w-100" onclick="app.searchAttendanceEvents()">
-                                        <i class="fas fa-search"></i> Search
-                                    </button>
+                                    <label for="attendance-event-filter" class="form-label small fw-bold mb-1">Filter Events by Name</label>
+                                    <input type="text" class="form-control form-control-sm" id="attendance-event-filter"
+                                           placeholder="Type to filter the Event list above" disabled
+                                           oninput="app.filterAttendanceEventOptions()">
                                 </div>
                             </div>
                             <div class="mt-2">

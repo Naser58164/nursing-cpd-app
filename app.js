@@ -6,6 +6,7 @@ class NursingCPDApp {
         this.calendar = null;
         this.charts = {};
         this.eventModal = null;
+        this.attendanceYearEventsCache = {};
         this.init();
     }
 
@@ -1600,6 +1601,8 @@ class NursingCPDApp {
         if (noEventsEl) noEventsEl.style.display = 'none';
         listEl.innerHTML = '';
 
+        this.loadAttendanceYears();
+
         try {
             const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_TODAYS_ATTENDANCE_EVENTS}`);
             const data = await response.json();
@@ -1631,64 +1634,126 @@ class NursingCPDApp {
     }
 
     resetAttendanceToToday() {
-        const searchInput = document.getElementById('attendance-search-term');
-        const fromInput = document.getElementById('attendance-date-from');
-        const toInput = document.getElementById('attendance-date-to');
-        if (searchInput) searchInput.value = '';
-        if (fromInput) fromInput.value = '';
-        if (toInput) toInput.value = '';
+        const yearSelect = document.getElementById('attendance-year-select');
+        const eventSelect = document.getElementById('attendance-event-select');
+        const filterInput = document.getElementById('attendance-event-filter');
+        if (yearSelect) yearSelect.value = '';
+        if (eventSelect) {
+            eventSelect.innerHTML = '<option value="">Select a year first...</option>';
+            eventSelect.disabled = true;
+        }
+        if (filterInput) {
+            filterInput.value = '';
+            filterInput.disabled = true;
+        }
+        this.attendanceYearEventsCache = {};
         this.loadAttendancePage();
     }
 
-    // Searches CPD events of any date (past, today, or future) by name
-    // and/or date range, so Admin/Moderator can go back and correct
-    // attendance already recorded for a previous event.
-    async searchAttendanceEvents() {
-        const loadingEl = document.getElementById('attendance-loading');
-        const listEl = document.getElementById('attendance-events-list');
-        const noEventsEl = document.getElementById('no-attendance-events');
-        if (!listEl) return;
-
-        const search = (document.getElementById('attendance-search-term')?.value || '').trim();
-        const dateFrom = document.getElementById('attendance-date-from')?.value || '';
-        const dateTo = document.getElementById('attendance-date-to')?.value || '';
-
-        if (loadingEl) {
-            loadingEl.querySelector('p').textContent = 'Searching events...';
-            loadingEl.style.display = 'block';
-        }
-        if (noEventsEl) noEventsEl.style.display = 'none';
-        listEl.innerHTML = '';
+    async loadAttendanceYears() {
+        const yearSelect = document.getElementById('attendance-year-select');
+        if (!yearSelect) return;
 
         try {
-            const params = new URLSearchParams({ action: CONFIG.ENDPOINTS.SEARCH_ATTENDANCE_EVENTS });
-            if (search) params.append('search', search);
-            if (dateFrom) params.append('dateFrom', dateFrom);
-            if (dateTo) params.append('dateTo', dateTo);
+            const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_ATTENDANCE_YEARS}`);
+            const data = await response.json();
+            if (!data.success || !data.years) return;
 
+            const currentValue = yearSelect.value;
+            yearSelect.innerHTML = '<option value="">Select Year...</option>' +
+                data.years.map(y => `<option value="${y}">${y}</option>`).join('');
+            yearSelect.value = currentValue;
+        } catch (error) {
+            console.error('Error loading attendance years:', error);
+        }
+    }
+
+    // Loads every event in the chosen year into the Event dropdown, so
+    // Admin/Moderator can go back and correct attendance already recorded
+    // for a previous event without relying on free-text search.
+    async onAttendanceYearChange() {
+        const year = document.getElementById('attendance-year-select')?.value || '';
+        const eventSelect = document.getElementById('attendance-event-select');
+        const filterInput = document.getElementById('attendance-event-filter');
+        if (!eventSelect) return;
+
+        this.attendanceYearEventsCache = {};
+
+        if (!year) {
+            eventSelect.innerHTML = '<option value="">Select a year first...</option>';
+            eventSelect.disabled = true;
+            if (filterInput) { filterInput.value = ''; filterInput.disabled = true; }
+            return;
+        }
+
+        eventSelect.disabled = true;
+        eventSelect.innerHTML = '<option value="">Loading events...</option>';
+
+        try {
+            const params = new URLSearchParams({
+                action: CONFIG.ENDPOINTS.SEARCH_ATTENDANCE_EVENTS,
+                dateFrom: `${year}-01-01`,
+                dateTo: `${year}-12-31`
+            });
             const response = await fetch(`${CONFIG.API_URL}?${params.toString()}`);
             const data = await response.json();
 
-            if (loadingEl) loadingEl.style.display = 'none';
-
-            if (!data.success) {
-                listEl.innerHTML = `<div class="alert alert-danger"><i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to search events.')}</div>`;
+            if (!data.success || !data.events || data.events.length === 0) {
+                eventSelect.innerHTML = '<option value="">No events found for this year</option>';
+                if (filterInput) filterInput.disabled = true;
                 return;
             }
 
-            if (!data.events || data.events.length === 0) {
-                if (noEventsEl) {
-                    noEventsEl.innerHTML = '<i class="fas fa-info-circle"></i> No events match that search.';
-                    noEventsEl.style.display = 'block';
-                }
-                return;
-            }
-
-            this.renderAttendanceEventsList(data.events, true);
+            data.events.forEach(event => { this.attendanceYearEventsCache[event.eventId] = event; });
+            this.populateAttendanceEventOptions(data.events);
+            eventSelect.disabled = false;
+            if (filterInput) { filterInput.value = ''; filterInput.disabled = false; }
         } catch (error) {
-            console.error('Error searching attendance events:', error);
-            if (loadingEl) loadingEl.style.display = 'none';
-            listEl.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Failed to search events.</div>';
+            console.error('Error loading events for year:', error);
+            eventSelect.innerHTML = '<option value="">Failed to load events</option>';
+        }
+    }
+
+    populateAttendanceEventOptions(events) {
+        const eventSelect = document.getElementById('attendance-event-select');
+        if (!eventSelect) return;
+
+        if (!events || events.length === 0) {
+            eventSelect.innerHTML = '<option value="">No events match that filter</option>';
+            return;
+        }
+
+        eventSelect.innerHTML = '<option value="">Select an event...</option>' +
+            events.map(event => `<option value="${this.escapeHtml(event.eventId)}">${this.escapeHtml(event.eventName)} (${this.formatDate(event.eventDate)})</option>`).join('');
+    }
+
+    // Client-side filter over the already-loaded year's events, so narrowing
+    // the Event dropdown by name never depends on another network call.
+    filterAttendanceEventOptions() {
+        const filterTerm = (document.getElementById('attendance-event-filter')?.value || '').trim().toLowerCase();
+        const allEvents = Object.values(this.attendanceYearEventsCache);
+        const filtered = filterTerm
+            ? allEvents.filter(e => (e.eventName || '').toLowerCase().includes(filterTerm))
+            : allEvents;
+        this.populateAttendanceEventOptions(filtered);
+    }
+
+    // Selecting an event jumps straight to its attendance roster (pre-filled
+    // with whatever was already recorded for that event's own date).
+    onAttendanceEventChange() {
+        const eventId = document.getElementById('attendance-event-select')?.value || '';
+        if (!eventId) return;
+
+        const event = this.attendanceYearEventsCache[eventId];
+        if (!event) return;
+
+        this.renderAttendanceEventsList([event], true);
+
+        const panel = document.getElementById(`attendance-panel-${this.escapeHtml(eventId)}`);
+        if (panel) {
+            panel.style.display = 'block';
+            panel.dataset.eventDate = event.eventDate;
+            this.loadEventAttendanceRoster(eventId, event.duration || 0, event.eventDate);
         }
     }
 
