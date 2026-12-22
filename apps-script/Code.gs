@@ -27,6 +27,8 @@ function doGet(e) {
         return getStaffByDepartment(e.parameter.department);
       case 'getAllStaff':
         return getAllStaff();
+      case 'getAttendanceYears':
+        return getAttendanceYears();
       case 'getTodaysEventsForAttendance':
         return getTodaysEventsForAttendance();
       case 'searchAttendanceEvents':
@@ -566,6 +568,35 @@ function getAllStaff() {
 // E: Date (yyyy-MM-dd - the CPD sheet's single EventDate, since events only
 // span one day), F: Status ("Present"/"Absent"), G: Hours Attended (editable
 // number), H: Marked By.
+
+// Returns every distinct year (descending) that has at least one CPD event,
+// for the Attendance page's Year dropdown - picking a year there then loads
+// that year's events into a second dropdown via searchAttendanceEvents.
+function getAttendanceYears() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var cpdSheet = ss.getSheetByName('CPD');
+
+  if (!cpdSheet) {
+    return createResponse({
+      success: false,
+      message: 'CPD sheet not found. Please create a sheet named "CPD"'
+    });
+  }
+
+  var cpdData = cpdSheet.getDataRange().getValues();
+  var yearsSet = {};
+  for (var i = 1; i < cpdData.length; i++) {
+    if (!cpdData[i][2]) continue;
+    yearsSet[new Date(cpdData[i][2]).getFullYear()] = true;
+  }
+
+  var years = Object.keys(yearsSet).map(function(y) { return parseInt(y); }).sort(function(a, b) { return b - a; });
+
+  return createResponse({
+    success: true,
+    years: years
+  });
+}
 
 // Returns today's CPD events (by EventDate, Column C) for the Attendance
 // page - "today" per the script's own timezone, matching formatDate's usage
