@@ -1593,7 +1593,10 @@ class NursingCPDApp {
         const noEventsEl = document.getElementById('no-attendance-events');
         if (!listEl) return;
 
-        if (loadingEl) loadingEl.style.display = 'block';
+        if (loadingEl) {
+            loadingEl.querySelector('p').textContent = "Loading today's events...";
+            loadingEl.style.display = 'block';
+        }
         if (noEventsEl) noEventsEl.style.display = 'none';
         listEl.innerHTML = '';
 
@@ -1612,7 +1615,10 @@ class NursingCPDApp {
             if (dateEl) dateEl.textContent = this.formatDate(data.date);
 
             if (!data.events || data.events.length === 0) {
-                if (noEventsEl) noEventsEl.style.display = 'block';
+                if (noEventsEl) {
+                    noEventsEl.innerHTML = '<i class="fas fa-info-circle"></i> No CPD events are scheduled for today.';
+                    noEventsEl.style.display = 'block';
+                }
                 return;
             }
 
@@ -1624,18 +1630,82 @@ class NursingCPDApp {
         }
     }
 
-    renderAttendanceEventsList(events) {
+    resetAttendanceToToday() {
+        const searchInput = document.getElementById('attendance-search-term');
+        const fromInput = document.getElementById('attendance-date-from');
+        const toInput = document.getElementById('attendance-date-to');
+        if (searchInput) searchInput.value = '';
+        if (fromInput) fromInput.value = '';
+        if (toInput) toInput.value = '';
+        this.loadAttendancePage();
+    }
+
+    // Searches CPD events of any date (past, today, or future) by name
+    // and/or date range, so Admin/Moderator can go back and correct
+    // attendance already recorded for a previous event.
+    async searchAttendanceEvents() {
+        const loadingEl = document.getElementById('attendance-loading');
+        const listEl = document.getElementById('attendance-events-list');
+        const noEventsEl = document.getElementById('no-attendance-events');
+        if (!listEl) return;
+
+        const search = (document.getElementById('attendance-search-term')?.value || '').trim();
+        const dateFrom = document.getElementById('attendance-date-from')?.value || '';
+        const dateTo = document.getElementById('attendance-date-to')?.value || '';
+
+        if (loadingEl) {
+            loadingEl.querySelector('p').textContent = 'Searching events...';
+            loadingEl.style.display = 'block';
+        }
+        if (noEventsEl) noEventsEl.style.display = 'none';
+        listEl.innerHTML = '';
+
+        try {
+            const params = new URLSearchParams({ action: CONFIG.ENDPOINTS.SEARCH_ATTENDANCE_EVENTS });
+            if (search) params.append('search', search);
+            if (dateFrom) params.append('dateFrom', dateFrom);
+            if (dateTo) params.append('dateTo', dateTo);
+
+            const response = await fetch(`${CONFIG.API_URL}?${params.toString()}`);
+            const data = await response.json();
+
+            if (loadingEl) loadingEl.style.display = 'none';
+
+            if (!data.success) {
+                listEl.innerHTML = `<div class="alert alert-danger"><i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to search events.')}</div>`;
+                return;
+            }
+
+            if (!data.events || data.events.length === 0) {
+                if (noEventsEl) {
+                    noEventsEl.innerHTML = '<i class="fas fa-info-circle"></i> No events match that search.';
+                    noEventsEl.style.display = 'block';
+                }
+                return;
+            }
+
+            this.renderAttendanceEventsList(data.events, true);
+        } catch (error) {
+            console.error('Error searching attendance events:', error);
+            if (loadingEl) loadingEl.style.display = 'none';
+            listEl.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Failed to search events.</div>';
+        }
+    }
+
+    renderAttendanceEventsList(events, showDate) {
         const listEl = document.getElementById('attendance-events-list');
         if (!listEl) return;
 
         listEl.innerHTML = events.map(event => {
             const safeId = this.escapeHtml(event.eventId);
+            const safeDate = this.escapeHtml(event.eventDate || '');
             return `
                 <div class="card mb-3">
                     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div>
                             <strong>${this.escapeHtml(event.eventName)}</strong>
                             <div class="text-muted small">
+                                ${showDate ? `<i class="fas fa-calendar"></i> ${this.formatDate(event.eventDate)} &middot; ` : ''}
                                 <i class="fas fa-clock"></i> ${event.duration || 0} hrs
                                 ${event.venue ? ` &middot; <i class="fas fa-map-marker-alt"></i> ${this.escapeHtml(event.venue)}` : ''}
                                 ${event.facilitator ? ` &middot; <i class="fas fa-user"></i> ${this.escapeHtml(event.facilitator)}` : ''}
@@ -1643,7 +1713,7 @@ class NursingCPDApp {
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <span class="badge bg-secondary">${event.markedCount || 0} / ${event.registeredCount || 0} marked</span>
-                            <button type="button" class="btn btn-sm btn-primary" onclick="app.toggleAttendanceEventPanel('${safeId}', ${event.duration || 0})">
+                            <button type="button" class="btn btn-sm btn-primary" onclick="app.toggleAttendanceEventPanel('${safeId}', ${event.duration || 0}, '${safeDate}')">
                                 <i class="fas fa-clipboard-check"></i> Mark Attendance
                             </button>
                         </div>
@@ -1656,24 +1726,28 @@ class NursingCPDApp {
         }).join('');
     }
 
-    toggleAttendanceEventPanel(eventId, scheduledHours) {
+    toggleAttendanceEventPanel(eventId, scheduledHours, eventDate) {
         const panel = document.getElementById(`attendance-panel-${eventId}`);
         if (!panel) return;
 
         const isHidden = panel.style.display === 'none';
         panel.style.display = isHidden ? 'block' : 'none';
+        if (eventDate) panel.dataset.eventDate = eventDate;
 
         if (isHidden && panel.dataset.loaded !== 'true') {
-            this.loadEventAttendanceRoster(eventId, scheduledHours);
+            this.loadEventAttendanceRoster(eventId, scheduledHours, eventDate);
         }
     }
 
-    async loadEventAttendanceRoster(eventId, scheduledHours) {
+    async loadEventAttendanceRoster(eventId, scheduledHours, eventDate) {
         const panel = document.getElementById(`attendance-panel-${eventId}`);
         if (!panel) return;
 
         try {
-            const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_EVENT_ATTENDANCE_ROSTER}&eventId=${encodeURIComponent(eventId)}`);
+            let url = `${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_EVENT_ATTENDANCE_ROSTER}&eventId=${encodeURIComponent(eventId)}`;
+            if (eventDate) url += `&date=${encodeURIComponent(eventDate)}`;
+
+            const response = await fetch(url);
             const data = await response.json();
 
             if (!data.success) {
@@ -1682,6 +1756,7 @@ class NursingCPDApp {
             }
 
             panel.dataset.loaded = 'true';
+            panel.dataset.eventDate = data.date || eventDate || '';
             this.renderEventAttendanceRoster(eventId, data.roster || [], data.scheduledHours || scheduledHours || 0);
         } catch (error) {
             console.error('Error loading attendance roster:', error);
@@ -1847,6 +1922,7 @@ class NursingCPDApp {
             const formData = new URLSearchParams();
             formData.append('action', CONFIG.ENDPOINTS.SAVE_ATTENDANCE);
             formData.append('eventId', eventId);
+            if (panel.dataset.eventDate) formData.append('date', panel.dataset.eventDate);
             formData.append('records', JSON.stringify(records));
             formData.append('markedBy', currentUser ? (currentUser.name || currentUser.staffId || '') : '');
 
