@@ -6,7 +6,10 @@ class NursingCPDApp {
         this.calendar = null;
         this.charts = {};
         this.eventModal = null;
-        this.attendanceYearEventsCache = {};
+        this.attendanceYearAllEvents = [];
+        this.attendanceYearEventsList = [];
+        this.manageEventsAllEvents = [];
+        this.manageEventsCurrentList = [];
         this.init();
     }
 
@@ -30,6 +33,12 @@ class NursingCPDApp {
         const regForm = document.getElementById('cpd-registration-form');
         if (regForm) {
             regForm.addEventListener('submit', (e) => this.handleRegistration(e));
+        }
+
+        // Add Staff form
+        const addStaffForm = document.getElementById('add-staff-form');
+        if (addStaffForm) {
+            addStaffForm.addEventListener('submit', (e) => this.handleAddStaff(e));
         }
 
         // Search and filters
@@ -1637,6 +1646,7 @@ class NursingCPDApp {
         const yearSelect = document.getElementById('attendance-year-select');
         const eventSelect = document.getElementById('attendance-event-select');
         const filterInput = document.getElementById('attendance-event-filter');
+        const warningEl = document.getElementById('attendance-duplicate-id-warning');
         if (yearSelect) yearSelect.value = '';
         if (eventSelect) {
             eventSelect.innerHTML = '<option value="">Select a year first...</option>';
@@ -1646,14 +1656,18 @@ class NursingCPDApp {
             filterInput.value = '';
             filterInput.disabled = true;
         }
-        this.attendanceYearEventsCache = {};
+        if (warningEl) warningEl.style.display = 'none';
+        this.attendanceYearAllEvents = [];
+        this.attendanceYearEventsList = [];
         this.loadAttendancePage();
     }
 
-    async loadAttendanceYears() {
-        const yearSelect = document.getElementById('attendance-year-select');
-        if (!yearSelect) return;
-
+    // Shared by the Attendance and Manage Events Year dropdowns. Tries the
+    // dedicated getAttendanceYears endpoint first, then falls back to
+    // deriving years from the full event list (searchAttendanceEvents with
+    // no filters) if that endpoint isn't deployed yet or simply found none -
+    // so a Year dropdown never looks silently empty with no explanation.
+    async fetchAvailableYears() {
         let years = [];
 
         try {
@@ -1663,15 +1677,9 @@ class NursingCPDApp {
                 years = data.years;
             }
         } catch (error) {
-            console.error('Error loading attendance years:', error);
+            console.error('Error loading years:', error);
         }
 
-        // Fall back to deriving years from the full event list if the
-        // dedicated endpoint isn't available yet (e.g. the Apps Script
-        // backend hasn't been redeployed with it) or simply found none -
-        // searchAttendanceEvents with no filters already returns every
-        // event's own eventDate, so years can be derived from that instead
-        // of leaving the dropdown looking empty with no explanation.
         if (years.length === 0) {
             try {
                 const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.SEARCH_ATTENDANCE_EVENTS}`);
@@ -1684,10 +1692,18 @@ class NursingCPDApp {
                     years = Array.from(yearsSet).sort((a, b) => b - a);
                 }
             } catch (error) {
-                console.error('Error loading attendance years (fallback):', error);
+                console.error('Error loading years (fallback):', error);
             }
         }
 
+        return years;
+    }
+
+    async loadAttendanceYears() {
+        const yearSelect = document.getElementById('attendance-year-select');
+        if (!yearSelect) return;
+
+        const years = await this.fetchAvailableYears();
         const currentValue = yearSelect.value;
         yearSelect.innerHTML = years.length > 0
             ? '<option value="">Select Year...</option>' + years.map(y => `<option value="${y}">${y}</option>`).join('')
@@ -1702,9 +1718,12 @@ class NursingCPDApp {
         const year = document.getElementById('attendance-year-select')?.value || '';
         const eventSelect = document.getElementById('attendance-event-select');
         const filterInput = document.getElementById('attendance-event-filter');
+        const warningEl = document.getElementById('attendance-duplicate-id-warning');
         if (!eventSelect) return;
 
-        this.attendanceYearEventsCache = {};
+        this.attendanceYearAllEvents = [];
+        this.attendanceYearEventsList = [];
+        if (warningEl) warningEl.style.display = 'none';
 
         if (!year) {
             eventSelect.innerHTML = '<option value="">Select a year first...</option>';
@@ -1731,8 +1750,9 @@ class NursingCPDApp {
                 return;
             }
 
-            data.events.forEach(event => { this.attendanceYearEventsCache[event.eventId] = event; });
+            this.attendanceYearAllEvents = data.events;
             this.populateAttendanceEventOptions(data.events);
+            this.showAttendanceDuplicateIdWarning(data.events);
             eventSelect.disabled = false;
             if (filterInput) { filterInput.value = ''; filterInput.disabled = false; }
         } catch (error) {
@@ -1741,24 +1761,63 @@ class NursingCPDApp {
         }
     }
 
+    // Some CPD events share the same Event ID across different sessions of
+    // the same recurring course (e.g. a quarterly course re-entered with the
+    // same code). Since registrations/attendance are tied to Event ID, two
+    // sessions sharing one ID will have their registrant lists and
+    // marked-count mixed together - this warns the admin so they know to
+    // give each session its own unique ID via Edit Event.
+    showAttendanceDuplicateIdWarning(events) {
+        const warningEl = document.getElementById('attendance-duplicate-id-warning');
+        if (!warningEl) return;
+
+        const byId = {};
+        events.forEach(e => {
+            const key = (e.eventId || '').toString().trim().toLowerCase();
+            if (!byId[key]) byId[key] = [];
+            byId[key].push(e);
+        });
+
+        const duplicateGroups = Object.values(byId).filter(group => group.length > 1);
+        if (duplicateGroups.length === 0) {
+            warningEl.style.display = 'none';
+            return;
+        }
+
+        const details = duplicateGroups.map(group =>
+            `<li><strong>${this.escapeHtml(group[0].eventId)}</strong>: ${group.map(e => `${this.escapeHtml(e.eventName)} (${this.formatDate(e.eventDate)})`).join(', ')}</li>`
+        ).join('');
+        warningEl.innerHTML = `
+            <i class="fas fa-exclamation-triangle"></i> The following Event ID(s) are shared by more than one session this year - their registrant lists and marked counts may be mixed together. Use <strong>Manage Events</strong> to give each session a unique Event ID:
+            <ul class="mb-0 mt-1">${details}</ul>
+        `;
+        warningEl.style.display = 'block';
+    }
+
     populateAttendanceEventOptions(events) {
         const eventSelect = document.getElementById('attendance-event-select');
         if (!eventSelect) return;
+
+        this.attendanceYearEventsList = events || [];
 
         if (!events || events.length === 0) {
             eventSelect.innerHTML = '<option value="">No events match that filter</option>';
             return;
         }
 
+        // Selection is by array INDEX, not Event ID - two sessions can
+        // legitimately (if messily) share the same Event ID, and keying by
+        // ID would make picking one silently resolve to whichever session
+        // was cached last under that ID.
         eventSelect.innerHTML = '<option value="">Select an event...</option>' +
-            events.map(event => `<option value="${this.escapeHtml(event.eventId)}">${this.escapeHtml(event.eventName)} (${this.formatDate(event.eventDate)})</option>`).join('');
+            events.map((event, index) => `<option value="${index}">${this.escapeHtml(event.eventName)} (${this.formatDate(event.eventDate)})</option>`).join('');
     }
 
     // Client-side filter over the already-loaded year's events, so narrowing
     // the Event dropdown by name never depends on another network call.
     filterAttendanceEventOptions() {
         const filterTerm = (document.getElementById('attendance-event-filter')?.value || '').trim().toLowerCase();
-        const allEvents = Object.values(this.attendanceYearEventsCache);
+        const allEvents = this.attendanceYearAllEvents || [];
         const filtered = filterTerm
             ? allEvents.filter(e => (e.eventName || '').toLowerCase().includes(filterTerm))
             : allEvents;
@@ -1768,14 +1827,15 @@ class NursingCPDApp {
     // Selecting an event jumps straight to its attendance roster (pre-filled
     // with whatever was already recorded for that event's own date).
     onAttendanceEventChange() {
-        const eventId = document.getElementById('attendance-event-select')?.value || '';
-        if (!eventId) return;
+        const index = document.getElementById('attendance-event-select')?.value;
+        if (index === '' || index === undefined || index === null) return;
 
-        const event = this.attendanceYearEventsCache[eventId];
+        const event = (this.attendanceYearEventsList || [])[parseInt(index, 10)];
         if (!event) return;
 
         this.renderAttendanceEventsList([event], true);
 
+        const eventId = event.eventId;
         const panel = document.getElementById(`attendance-panel-${this.escapeHtml(eventId)}`);
         if (panel) {
             panel.style.display = 'block';
@@ -2034,6 +2094,426 @@ class NursingCPDApp {
         } catch (error) {
             console.error('Error saving attendance:', error);
             if (messageDiv) this.showMessage(messageDiv, '<i class="fas fa-times-circle"></i> Failed to save attendance.', 'danger');
+        }
+    }
+
+    // ===== Manage Events (Admin/Moderator) =====
+
+    async loadManageEventsPage() {
+        const yearSelect = document.getElementById('manage-events-year-select');
+        const filterInput = document.getElementById('manage-events-filter');
+        if (!yearSelect) return;
+
+        const years = await this.fetchAvailableYears();
+        const currentValue = yearSelect.value;
+        yearSelect.innerHTML = years.length > 0
+            ? '<option value="">Select Year...</option>' + years.map(y => `<option value="${y}">${y}</option>`).join('')
+            : '<option value="">No years found</option>';
+        yearSelect.value = currentValue;
+
+        if (!currentValue) {
+            this.manageEventsAllEvents = [];
+            this.manageEventsCurrentList = [];
+            document.getElementById('manage-events-tbody').innerHTML = '';
+            document.getElementById('no-manage-events').style.display = 'block';
+            if (filterInput) { filterInput.value = ''; filterInput.disabled = true; }
+        }
+    }
+
+    async onManageEventsYearChange() {
+        const year = document.getElementById('manage-events-year-select')?.value || '';
+        const loadingEl = document.getElementById('manage-events-loading');
+        const noEventsEl = document.getElementById('no-manage-events');
+        const filterInput = document.getElementById('manage-events-filter');
+        const tbody = document.getElementById('manage-events-tbody');
+        if (!tbody) return;
+
+        this.manageEventsAllEvents = [];
+        tbody.innerHTML = '';
+        if (noEventsEl) noEventsEl.style.display = 'none';
+
+        if (!year) {
+            if (noEventsEl) {
+                noEventsEl.innerHTML = '<i class="fas fa-info-circle"></i> Select a year to see its events.';
+                noEventsEl.style.display = 'block';
+            }
+            if (filterInput) { filterInput.value = ''; filterInput.disabled = true; }
+            return;
+        }
+
+        if (loadingEl) loadingEl.style.display = 'block';
+
+        try {
+            const params = new URLSearchParams({
+                action: CONFIG.ENDPOINTS.SEARCH_ATTENDANCE_EVENTS,
+                dateFrom: `${year}-01-01`,
+                dateTo: `${year}-12-31`
+            });
+            const response = await fetch(`${CONFIG.API_URL}?${params.toString()}`);
+            const data = await response.json();
+            if (loadingEl) loadingEl.style.display = 'none';
+
+            if (!data.success || !data.events || data.events.length === 0) {
+                if (noEventsEl) {
+                    noEventsEl.innerHTML = '<i class="fas fa-info-circle"></i> No events found for this year.';
+                    noEventsEl.style.display = 'block';
+                }
+                if (filterInput) filterInput.disabled = true;
+                return;
+            }
+
+            this.manageEventsAllEvents = data.events;
+            this.renderManageEventsTable(data.events);
+            if (filterInput) { filterInput.value = ''; filterInput.disabled = false; }
+        } catch (error) {
+            console.error('Error loading events for management:', error);
+            if (loadingEl) loadingEl.style.display = 'none';
+            if (noEventsEl) {
+                noEventsEl.innerHTML = '<i class="fas fa-times-circle"></i> Failed to load events.';
+                noEventsEl.style.display = 'block';
+            }
+        }
+    }
+
+    filterManageEventsTable() {
+        const filterTerm = (document.getElementById('manage-events-filter')?.value || '').trim().toLowerCase();
+        const allEvents = this.manageEventsAllEvents || [];
+        const filtered = filterTerm
+            ? allEvents.filter(e => (e.eventName || '').toLowerCase().includes(filterTerm))
+            : allEvents;
+        this.renderManageEventsTable(filtered);
+    }
+
+    renderManageEventsTable(events) {
+        const tbody = document.getElementById('manage-events-tbody');
+        const noEventsEl = document.getElementById('no-manage-events');
+        if (!tbody) return;
+
+        this.manageEventsCurrentList = events || [];
+
+        if (!events || events.length === 0) {
+            tbody.innerHTML = '';
+            if (noEventsEl) {
+                noEventsEl.innerHTML = '<i class="fas fa-info-circle"></i> No events match that filter.';
+                noEventsEl.style.display = 'block';
+            }
+            return;
+        }
+        if (noEventsEl) noEventsEl.style.display = 'none';
+
+        // Flag any Event ID shared by more than one event in this list -
+        // the same root cause that made two sessions' attendance mix
+        // together on the Attendance page.
+        const idCounts = {};
+        events.forEach(e => {
+            const key = (e.eventId || '').toString().trim().toLowerCase();
+            idCounts[key] = (idCounts[key] || 0) + 1;
+        });
+
+        tbody.innerHTML = events.map((event, index) => {
+            const isDuplicateId = idCounts[(event.eventId || '').toString().trim().toLowerCase()] > 1;
+            const dateRange = event.endDate && event.endDate !== event.eventDate
+                ? `${this.formatDate(event.eventDate)} - ${this.formatDate(event.endDate)}`
+                : this.formatDate(event.eventDate);
+            return `
+                <tr>
+                    <td>${this.escapeHtml(event.eventId)}${isDuplicateId ? ' <span class="badge bg-warning text-dark" title="This Event ID is shared by more than one event">Duplicate ID</span>' : ''}</td>
+                    <td>${this.escapeHtml(event.eventName)}</td>
+                    <td>${dateRange}</td>
+                    <td>${event.duration || 0} hrs</td>
+                    <td>${this.escapeHtml(event.department)}${event.unit ? ' / ' + this.escapeHtml(event.unit) : ''}</td>
+                    <td>${this.escapeHtml(event.approvalStatus)}</td>
+                    <td>${event.registeredCount || 0}</td>
+                    <td>
+                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="app.openEditEventModal(${index})">
+                            <i class="fas fa-edit"></i> Edit
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    openEditEventModal(index) {
+        const event = (this.manageEventsCurrentList || [])[index];
+        if (!event) return;
+
+        document.getElementById('edit-event-message').innerHTML = '';
+        document.getElementById('edit-event-original-id').value = event.eventId;
+        document.getElementById('edit-event-id').value = event.eventId;
+        document.getElementById('edit-event-name').value = event.eventName || '';
+        document.getElementById('edit-event-start-date').value = event.eventDate || '';
+        document.getElementById('edit-event-end-date').value = event.endDate || event.eventDate || '';
+        document.getElementById('edit-event-duration').value = event.duration || '';
+        document.getElementById('edit-event-hours-per-day').value = 5;
+        document.getElementById('edit-event-department').value = event.department || '';
+        document.getElementById('edit-event-unit').value = event.unit || '';
+        document.getElementById('edit-event-capacity').value = event.maxCapacity || '';
+        document.getElementById('edit-event-status').value = event.approvalStatus || 'Approved';
+        document.getElementById('edit-event-description').value = event.description || '';
+        document.getElementById('edit-event-venue').value = event.venue || '';
+        document.getElementById('edit-event-facilitator').value = event.facilitator || '';
+
+        const modal = new bootstrap.Modal(document.getElementById('editEventModal'));
+        modal.show();
+    }
+
+    // Same auto-calc as Create Event's updateEventDuration(), for the Edit
+    // Event modal's own Start/End Date + Hours per Day fields.
+    updateEditEventDuration() {
+        const startVal = document.getElementById('edit-event-start-date').value;
+        const endVal = document.getElementById('edit-event-end-date').value;
+        const durationInput = document.getElementById('edit-event-duration');
+        const hoursPerDayInput = document.getElementById('edit-event-hours-per-day');
+        if (!startVal || !endVal || !durationInput) return;
+
+        const start = new Date(startVal);
+        const end = new Date(endVal);
+        if (end < start) return;
+
+        const days = Math.round((end - start) / (24 * 60 * 60 * 1000)) + 1;
+        const hoursPerDay = parseFloat(hoursPerDayInput ? hoursPerDayInput.value : 5) || 5;
+        durationInput.value = days * hoursPerDay;
+    }
+
+    async saveEditedEvent() {
+        const messageDiv = document.getElementById('edit-event-message');
+
+        const eventData = {
+            originalEventId: document.getElementById('edit-event-original-id').value,
+            eventId: document.getElementById('edit-event-id').value.trim(),
+            eventName: document.getElementById('edit-event-name').value.trim(),
+            eventDate: document.getElementById('edit-event-start-date').value,
+            endDate: document.getElementById('edit-event-end-date').value,
+            duration: document.getElementById('edit-event-duration').value,
+            department: document.getElementById('edit-event-department').value.trim(),
+            unit: document.getElementById('edit-event-unit').value.trim(),
+            maxCapacity: document.getElementById('edit-event-capacity').value,
+            approvalStatus: document.getElementById('edit-event-status').value,
+            description: document.getElementById('edit-event-description').value.trim(),
+            venue: document.getElementById('edit-event-venue').value.trim(),
+            facilitator: document.getElementById('edit-event-facilitator').value.trim()
+        };
+
+        if (!eventData.eventId || !eventData.eventName || !eventData.eventDate || !eventData.endDate ||
+            !eventData.duration || !eventData.department || !eventData.maxCapacity || !eventData.approvalStatus) {
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Please fill in all required fields</div>';
+            return;
+        }
+
+        if (new Date(eventData.endDate) < new Date(eventData.eventDate)) {
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> End Date cannot be before Start Date</div>';
+            return;
+        }
+
+        messageDiv.innerHTML = '<div class="alert alert-info"><i class="fas fa-spinner fa-spin"></i> Saving changes...</div>';
+
+        try {
+            const params = new URLSearchParams({ action: CONFIG.ENDPOINTS.UPDATE_EVENT, ...eventData });
+            const response = await fetch(`${CONFIG.API_URL}?${params.toString()}`);
+            const data = await response.json();
+
+            if (data.success) {
+                messageDiv.innerHTML = `<div class="alert alert-success"><i class="fas fa-check-circle"></i> ${this.escapeHtml(data.message)}</div>`;
+                setTimeout(() => {
+                    const modal = bootstrap.Modal.getInstance(document.getElementById('editEventModal'));
+                    if (modal) modal.hide();
+                    messageDiv.innerHTML = '';
+                    this.onManageEventsYearChange(); // refresh the table
+                }, 1500);
+            } else {
+                messageDiv.innerHTML = `<div class="alert alert-danger"><i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to update event')}</div>`;
+            }
+        } catch (error) {
+            console.error('Error updating event:', error);
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Error updating event. Please try again.</div>';
+        }
+    }
+
+    // ===== Add/Import Staff (Admin/Moderator) =====
+
+    async handleAddStaff(e) {
+        e.preventDefault();
+        const messageDiv = document.getElementById('add-staff-message');
+
+        const staffData = {
+            staffId: document.getElementById('add-staff-id').value.trim(),
+            name: document.getElementById('add-staff-name').value.trim(),
+            gender: document.getElementById('add-staff-gender').value,
+            designation: document.getElementById('add-staff-designation').value.trim(),
+            department: document.getElementById('add-staff-department').value.trim(),
+            unit: document.getElementById('add-staff-unit').value.trim(),
+            institution: document.getElementById('add-staff-institution').value.trim(),
+            yearsExperience: document.getElementById('add-staff-experience').value,
+            email: document.getElementById('add-staff-email').value.trim(),
+            phone: document.getElementById('add-staff-phone').value.trim(),
+            dateJoined: document.getElementById('add-staff-date-joined').value,
+            requiredCpdHours: document.getElementById('add-staff-required-hours').value
+        };
+
+        if (!staffData.staffId || !staffData.name || !staffData.designation || !staffData.department) {
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Staff ID, Name, Designation, and Department are required</div>';
+            return;
+        }
+
+        messageDiv.innerHTML = '<div class="alert alert-info"><i class="fas fa-spinner fa-spin"></i> Adding employee...</div>';
+
+        try {
+            const formData = new URLSearchParams();
+            formData.append('action', CONFIG.ENDPOINTS.ADD_STAFF);
+            Object.keys(staffData).forEach(key => formData.append(key, staffData[key]));
+
+            const response = await fetch(CONFIG.API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: formData.toString()
+            });
+            const data = await response.json();
+
+            if (data.success) {
+                messageDiv.innerHTML = `<div class="alert alert-success"><i class="fas fa-check-circle"></i> ${this.escapeHtml(data.message)}</div>`;
+                e.target.reset();
+                document.getElementById('add-staff-required-hours').value = 20;
+            } else {
+                messageDiv.innerHTML = `<div class="alert alert-danger"><i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to add employee')}</div>`;
+            }
+        } catch (error) {
+            console.error('Error adding staff:', error);
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Error adding employee. Please try again.</div>';
+        }
+    }
+
+    downloadStaffCsvTemplate() {
+        const header = 'StaffID,Name,Gender,Designation,Institution,Department,Unit,YearsOfExperience,Email,Phone,DateJoined,RequiredCPDHours';
+        const sampleRow = 'N1234,Jane Doe,Female,GN,Nizwa Hospital,Nursing Department,Emergency Department,3,jane.doe@example.com,99999999,2024-01-15,20';
+        const csvContent = header + '\n' + sampleRow + '\n';
+
+        const blob = new Blob([csvContent], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'staff_import_template.csv';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    }
+
+    async uploadStaffCsv() {
+        const fileInput = document.getElementById('staff-csv-file');
+        const messageDiv = document.getElementById('staff-csv-message');
+        const resultsDiv = document.getElementById('staff-csv-results');
+        resultsDiv.innerHTML = '';
+
+        if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Please choose a CSV file first</div>';
+            return;
+        }
+
+        const file = fileInput.files[0];
+        messageDiv.innerHTML = '<div class="alert alert-info"><i class="fas fa-spinner fa-spin"></i> Importing...</div>';
+
+        try {
+            const csvText = await file.text();
+            const formData = new URLSearchParams();
+            formData.append('action', CONFIG.ENDPOINTS.IMPORT_STAFF_CSV);
+            formData.append('csv', csvText);
+
+            const response = await fetch(CONFIG.API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: formData.toString()
+            });
+            const data = await response.json();
+
+            if (data.success) {
+                messageDiv.innerHTML = `<div class="alert alert-success"><i class="fas fa-check-circle"></i> ${this.escapeHtml(data.message)}</div>`;
+                if (data.results && data.results.length > 0) {
+                    const rows = data.results.map(r => `
+                        <tr>
+                            <td>${this.escapeHtml(r.staffId)}</td>
+                            <td>${this.escapeHtml(r.name)}</td>
+                            <td>${r.status === 'imported' ? '<span class="badge bg-success">Imported</span>' : '<span class="badge bg-danger">Skipped</span>'}</td>
+                            <td>${this.escapeHtml(r.reason)}</td>
+                        </tr>
+                    `).join('');
+                    resultsDiv.innerHTML = `
+                        <div class="table-responsive">
+                            <table class="table table-sm">
+                                <thead><tr><th>Staff ID</th><th>Name</th><th>Result</th><th>Reason</th></tr></thead>
+                                <tbody>${rows}</tbody>
+                            </table>
+                        </div>
+                    `;
+                }
+                fileInput.value = '';
+            } else {
+                messageDiv.innerHTML = `<div class="alert alert-danger"><i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to import CSV')}</div>`;
+            }
+        } catch (error) {
+            console.error('Error importing staff CSV:', error);
+            messageDiv.innerHTML = '<div class="alert alert-danger"><i class="fas fa-times-circle"></i> Error reading or importing the CSV file.</div>';
+        }
+    }
+
+    // ===== My CPD Report (every logged-in user) =====
+
+    async loadMyCpdReportPage() {
+        const loadingEl = document.getElementById('my-cpd-report-loading');
+        const tbody = document.getElementById('my-cpd-report-tbody');
+        const noDataEl = document.getElementById('no-my-cpd-report');
+        if (!tbody) return;
+
+        const currentUser = authManager.getUser();
+        if (!currentUser || !currentUser.staffId) return;
+
+        if (loadingEl) loadingEl.style.display = 'block';
+        if (noDataEl) noDataEl.style.display = 'none';
+        tbody.innerHTML = '';
+
+        try {
+            const response = await fetch(`${CONFIG.API_URL}?action=${CONFIG.ENDPOINTS.GET_MY_CPD_REPORT}&staffId=${encodeURIComponent(currentUser.staffId)}`);
+            const data = await response.json();
+            if (loadingEl) loadingEl.style.display = 'none';
+
+            if (!data.success) {
+                if (noDataEl) {
+                    noDataEl.innerHTML = `<i class="fas fa-times-circle"></i> ${this.escapeHtml(data.message || 'Failed to load your CPD report.')}`;
+                    noDataEl.style.display = 'block';
+                }
+                return;
+            }
+
+            document.getElementById('my-cpd-total-registered').textContent = data.summary.totalRegistered || 0;
+            document.getElementById('my-cpd-total-attended').textContent = data.summary.totalAttended || 0;
+            document.getElementById('my-cpd-total-hours').textContent = data.summary.totalHoursAttended || 0;
+
+            if (!data.report || data.report.length === 0) {
+                if (noDataEl) noDataEl.style.display = 'block';
+                return;
+            }
+
+            const statusBadge = (status) => {
+                if (status === 'Present') return '<span class="badge bg-success">Attended</span>';
+                if (status === 'Absent') return '<span class="badge bg-danger">Absent</span>';
+                return '<span class="badge bg-secondary">Registered</span>';
+            };
+
+            tbody.innerHTML = data.report.map(entry => `
+                <tr>
+                    <td>${this.escapeHtml(entry.eventName)}</td>
+                    <td>${this.formatDate(entry.eventDate)}</td>
+                    <td>${statusBadge(entry.status)}</td>
+                    <td>${entry.hoursAttended || 0}</td>
+                </tr>
+            `).join('');
+        } catch (error) {
+            console.error('Error loading My CPD Report:', error);
+            if (loadingEl) loadingEl.style.display = 'none';
+            if (noDataEl) {
+                noDataEl.innerHTML = '<i class="fas fa-times-circle"></i> Failed to load your CPD report.';
+                noDataEl.style.display = 'block';
+            }
         }
     }
 

@@ -119,6 +119,9 @@ class AuthManager {
         this.toggleNavItem('nav-leaders', permissions.canViewLeaders);
         this.toggleNavItem('nav-registration', permissions.canRegister);
         this.toggleNavItem('nav-attendance', permissions.canTrackAttendance);
+        this.toggleNavItem('nav-manage-events', permissions.canManageEvents);
+        this.toggleNavItem('nav-manage-staff', permissions.canManageStaff);
+        this.toggleNavItem('nav-my-cpd-report', permissions.canViewMyCpdReport);
 
         // Hide/show sections based on permissions
         if (!permissions.canViewDashboard) {
@@ -139,6 +142,18 @@ class AuthManager {
 
         if (!permissions.canTrackAttendance) {
             this.hideSection('attendance');
+        }
+
+        if (!permissions.canManageEvents) {
+            this.hideSection('manage-events');
+        }
+
+        if (!permissions.canManageStaff) {
+            this.hideSection('manage-staff');
+        }
+
+        if (!permissions.canViewMyCpdReport) {
+            this.hideSection('my-cpd-report');
         }
 
         // Show department restriction notice for Leaders

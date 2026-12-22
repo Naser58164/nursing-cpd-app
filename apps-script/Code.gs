@@ -35,6 +35,8 @@ function doGet(e) {
         return searchAttendanceEvents(e.parameter.search, e.parameter.dateFrom, e.parameter.dateTo);
       case 'getEventAttendanceRoster':
         return getEventAttendanceRoster(e.parameter.eventId, e.parameter.date);
+      case 'getMyCpdReport':
+        return getMyCpdReport(e.parameter.staffId);
       case 'getBoardOfLeaders':
         return getBoardOfLeaders();
       case 'getAnnouncements':
@@ -43,6 +45,8 @@ function doGet(e) {
         return updateProfile(e.parameter.staffId, e.parameter.email, e.parameter.phone);
       case 'createEvent':
         return createEvent(e.parameter);
+      case 'updateEvent':
+        return updateEvent(e.parameter);
       case 'createAnnouncement':
         return createAnnouncement(e.parameter);
       default:
@@ -74,6 +78,14 @@ function doPost(e) {
 
     if (action === 'saveAttendance') {
       return saveAttendance(e);
+    }
+
+    if (action === 'addStaff') {
+      return addStaff(e.parameter);
+    }
+
+    if (action === 'importStaffCsv') {
+      return importStaffCsv(e.parameter.csv);
     }
 
     return createResponse({
@@ -562,6 +574,275 @@ function getAllStaff() {
   });
 }
 
+/**
+ * Adds a single new staff member to the List sheet (Admin/Moderator, via
+ * the Add/Import Staff page).
+ */
+function addStaff(params) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var listSheet = ss.getSheetByName('List');
+
+  if (!listSheet) {
+    return createResponse({
+      success: false,
+      message: 'List sheet not found. Please create a sheet named "List"'
+    });
+  }
+
+  if (!params.staffId || !params.name || !params.designation || !params.department) {
+    return createResponse({
+      success: false,
+      message: 'Staff ID, Name, Designation, and Department are required'
+    });
+  }
+
+  var data = listSheet.getDataRange().getValues();
+  var normalizedId = normalizeId(params.staffId);
+  for (var i = 1; i < data.length; i++) {
+    if (normalizeId(data[i][0]) === normalizedId) {
+      return createResponse({
+        success: false,
+        message: 'Staff ID already exists'
+      });
+    }
+  }
+
+  var row = [
+    params.staffId,                           // A: Staff ID
+    params.name,                               // B: Name
+    params.gender || '',                       // C: Gender
+    params.designation,                        // D: Designation
+    params.institution || '',                  // E: Institution
+    params.department,                         // F: Department
+    params.unit || '',                         // G: Unit
+    parseFloat(params.yearsExperience) || 0,   // H: Years of Experience
+    params.email || '',                        // I: Email
+    params.phone || '',                        // J: Phone
+    params.dateJoined || '',                   // K: Date Joined
+    0,                                          // L: Total CPD Hours
+    parseFloat(params.requiredCpdHours) || 20, // M: Required CPD Hours
+    'Behind',                                   // N: Compliance Status
+    params.leadershipRole || ''                 // O: Leadership Role
+  ];
+  listSheet.appendRow(row);
+
+  return createResponse({
+    success: true,
+    message: 'Staff member added successfully',
+    data: { staffId: params.staffId, name: params.name }
+  });
+}
+
+/**
+ * Bulk-imports staff from CSV text into the List sheet (Admin/Moderator).
+ * Expected column order: StaffID, Name, Gender, Designation, Institution,
+ * Department, Unit, YearsOfExperience, Email, Phone, DateJoined,
+ * RequiredCPDHours - see the downloadable template on the Add/Import Staff
+ * page. Rows with a Staff ID that already exists (in the sheet or earlier
+ * in the same file) are skipped, not overwritten.
+ */
+function importStaffCsv(csvText) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var listSheet = ss.getSheetByName('List');
+
+  if (!listSheet) {
+    return createResponse({
+      success: false,
+      message: 'List sheet not found. Please create a sheet named "List"'
+    });
+  }
+
+  if (!csvText) {
+    return createResponse({
+      success: false,
+      message: 'CSV content is required'
+    });
+  }
+
+  var rows;
+  try {
+    rows = Utilities.parseCsv(csvText);
+  } catch (err) {
+    return createResponse({
+      success: false,
+      message: 'Invalid CSV content: ' + err.toString()
+    });
+  }
+
+  if (!rows || rows.length < 2) {
+    return createResponse({
+      success: false,
+      message: 'CSV must include a header row and at least one data row'
+    });
+  }
+
+  var existingData = listSheet.getDataRange().getValues();
+  var existingIds = {};
+  for (var i = 1; i < existingData.length; i++) {
+    existingIds[normalizeId(existingData[i][0])] = true;
+  }
+
+  var priorLastRow = listSheet.getLastRow();
+  var rowsToAppend = [];
+  var results = [];
+  var seenInBatch = {};
+
+  for (var r = 1; r < rows.length; r++) {
+    var cols = rows[r];
+    if (!cols || cols.every(function(c) { return !c || c.toString().trim() === ''; })) continue; // skip blank lines
+
+    var staffId = (cols[0] || '').toString().trim();
+    var name = (cols[1] || '').toString().trim();
+    var gender = (cols[2] || '').toString().trim();
+    var designation = (cols[3] || '').toString().trim();
+    var institution = (cols[4] || '').toString().trim();
+    var department = (cols[5] || '').toString().trim();
+    var unit = (cols[6] || '').toString().trim();
+    var yearsExperience = (cols[7] || '').toString().trim();
+    var email = (cols[8] || '').toString().trim();
+    var phone = (cols[9] || '').toString().trim();
+    var dateJoined = (cols[10] || '').toString().trim();
+    var requiredCpdHours = (cols[11] || '').toString().trim();
+
+    if (!staffId || !name || !designation || !department) {
+      results.push({ staffId: staffId || '(blank)', name: name, status: 'failed', reason: 'Missing required field (Staff ID, Name, Designation, or Department)' });
+      continue;
+    }
+
+    var normalizedId = normalizeId(staffId);
+    if (existingIds[normalizedId]) {
+      results.push({ staffId: staffId, name: name, status: 'failed', reason: 'Staff ID already exists' });
+      continue;
+    }
+    if (seenInBatch[normalizedId]) {
+      results.push({ staffId: staffId, name: name, status: 'failed', reason: 'Duplicate Staff ID within this import' });
+      continue;
+    }
+    seenInBatch[normalizedId] = true;
+
+    rowsToAppend.push([
+      staffId, name, gender, designation, institution, department, unit,
+      parseFloat(yearsExperience) || 0, email, phone, dateJoined,
+      0, parseFloat(requiredCpdHours) || 20, 'Behind', ''
+    ]);
+    results.push({ staffId: staffId, name: name, status: 'imported', reason: '' });
+  }
+
+  if (rowsToAppend.length > 0) {
+    listSheet.getRange(priorLastRow + 1, 1, rowsToAppend.length, rowsToAppend[0].length).setValues(rowsToAppend);
+  }
+
+  var importedCount = rowsToAppend.length;
+  var failedCount = results.length - importedCount;
+
+  return createResponse({
+    success: true,
+    message: importedCount + ' of ' + results.length + ' staff member(s) imported successfully' +
+      (failedCount > 0 ? ', ' + failedCount + ' skipped' : ''),
+    importedCount: importedCount,
+    failedCount: failedCount,
+    results: results
+  });
+}
+
+/**
+ * Returns one staff member's own CPD history (events registered for, with
+ * attendance status/hours where recorded) for the "My CPD Report" page.
+ */
+function getMyCpdReport(staffId) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var registrationSheet = ss.getSheetByName('registration');
+  var cpdSheet = ss.getSheetByName('CPD');
+
+  if (!registrationSheet) {
+    return createResponse({
+      success: false,
+      message: 'Registration sheet not found. Please create a sheet named "registration"'
+    });
+  }
+
+  if (!staffId) {
+    return createResponse({
+      success: false,
+      message: 'Staff ID is required'
+    });
+  }
+
+  var normalizedStaffId = normalizeId(staffId);
+
+  var cpdData = cpdSheet ? cpdSheet.getDataRange().getValues() : [];
+  var cpdById = {};
+  for (var i = 1; i < cpdData.length; i++) {
+    var id = cpdData[i][0];
+    if (!id) continue;
+    cpdById[normalizeId(id)] = {
+      eventName: cpdData[i][1] || 'Untitled Event',
+      eventDate: cpdData[i][2] ? normalizeDateString(cpdData[i][2]) : '',
+      duration: parseFloat(cpdData[i][3]) || 0
+    };
+  }
+
+  var attendanceSheet = ss.getSheetByName('Attendance');
+  var attendanceData = attendanceSheet ? attendanceSheet.getDataRange().getValues() : [];
+  var attendanceByKey = {}; // "eventId|date" (normalized) -> { status, hoursAttended }
+  for (var j = 1; j < attendanceData.length; j++) {
+    var attRow = attendanceData[j];
+    if (normalizeId(attRow[3]) !== normalizedStaffId) continue; // Column D: Staff ID
+    var attKey = normalizeId(attRow[2]) + '|' + normalizeDateString(attRow[4]);
+    attendanceByKey[attKey] = {
+      status: attRow[5] || '',
+      hoursAttended: parseFloat(attRow[6]) || 0
+    };
+  }
+
+  var registrationData = registrationSheet.getDataRange().getValues();
+  var report = [];
+  var totalAttended = 0;
+  var totalHoursAttended = 0;
+
+  for (var k = 1; k < registrationData.length; k++) {
+    var regRow = registrationData[k];
+    if (normalizeId(regRow[3]) !== normalizedStaffId) continue; // Column D: Staff ID
+
+    var eventId = regRow[2]; // Column C: Event ID
+    var cpdInfo = cpdById[normalizeId(eventId)] || {};
+    var eventName = cpdInfo.eventName || 'Unknown Event';
+    var eventDate = cpdInfo.eventDate || '';
+    var duration = cpdInfo.duration || parseFloat(regRow[9]) || 0; // Column J: CPD Hours (fallback)
+
+    var recorded = attendanceByKey[normalizeId(eventId) + '|' + eventDate];
+    var status = recorded ? recorded.status : 'Registered';
+    var hoursAttended = recorded ? recorded.hoursAttended : 0;
+
+    if (status === 'Present') {
+      totalAttended++;
+      totalHoursAttended += hoursAttended;
+    }
+
+    report.push({
+      eventId: eventId,
+      eventName: eventName,
+      eventDate: eventDate,
+      duration: duration,
+      status: status,
+      hoursAttended: hoursAttended
+    });
+  }
+
+  report.sort(function(a, b) { return a.eventDate < b.eventDate ? 1 : (a.eventDate > b.eventDate ? -1 : 0); });
+
+  return createResponse({
+    success: true,
+    staffId: staffId,
+    summary: {
+      totalRegistered: report.length,
+      totalAttended: totalAttended,
+      totalHoursAttended: totalHoursAttended
+    },
+    report: report
+  });
+}
+
 // ===== ATTENDANCE TRACKING =====
 // Attendance sheet schema (new, optional sheet - create manually to use this
 // feature): A: AttendanceID, B: Timestamp, C: Event ID, D: Staff ID,
@@ -727,7 +1008,13 @@ function searchAttendanceEvents(search, dateFrom, dateTo) {
       eventId: row[0],
       eventName: eventName,
       eventDate: eventDateStr,
+      endDate: row[12] ? normalizeDateString(row[12]) : eventDateStr,
       duration: parseFloat(row[3]) || 0,
+      department: row[4] || '',
+      unit: row[5] || '',
+      maxCapacity: parseInt(row[6], 10) || 0,
+      approvalStatus: row[8] || '',
+      description: row[9] || '',
       venue: row[10] || '',
       facilitator: row[11] || '',
       registeredCount: registeredCountByEvent[row[0]] || 0,
@@ -1853,10 +2140,13 @@ function createEvent(params) {
       });
     }
 
-    // Check if event ID already exists
+    // Check if event ID already exists (normalized, so "EVT500" and
+    // "evt500 " are caught as the same ID - this is exactly the kind of
+    // duplicate that made two different sessions' attendance mix together).
     var data = cpdSheet.getDataRange().getValues();
+    var normalizedNewId = normalizeId(params.eventId);
     for (var i = 1; i < data.length; i++) {
-      if (data[i][0] === params.eventId) {
+      if (normalizeId(data[i][0]) === normalizedNewId) {
         return createResponse({
           success: false,
           message: 'Event ID already exists. Please use a unique ID.'
@@ -1898,6 +2188,160 @@ function createEvent(params) {
     return createResponse({
       success: false,
       message: 'Error creating event: ' + error.toString()
+    });
+  }
+}
+
+/**
+ * Updates an existing CPD event in place (Admin/Moderator, via the Manage
+ * Events page). Locates the row by params.originalEventId (the Event ID the
+ * row had before this edit) so the Event ID itself can be changed - this is
+ * the fix path for two sessions that were mistakenly given the same Event
+ * ID (see searchAttendanceEvents's duplicate-ID detection): give one of them
+ * a new, unique ID here.
+ */
+function updateEvent(params) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var cpdSheet = ss.getSheetByName('CPD');
+
+    if (!cpdSheet) {
+      return createResponse({
+        success: false,
+        message: 'CPD sheet not found'
+      });
+    }
+
+    if (!params.originalEventId || !params.eventId || !params.eventName || !params.eventDate ||
+        !params.endDate || !params.duration || !params.department ||
+        !params.maxCapacity || !params.approvalStatus) {
+      return createResponse({
+        success: false,
+        message: 'Missing required fields'
+      });
+    }
+
+    if (new Date(params.endDate) < new Date(params.eventDate)) {
+      return createResponse({
+        success: false,
+        message: 'End Date cannot be before Start Date'
+      });
+    }
+
+    var data = cpdSheet.getDataRange().getValues();
+    var normalizedOriginalId = normalizeId(params.originalEventId);
+    var normalizedNewId = normalizeId(params.eventId);
+    var rowIndex = -1;
+
+    for (var i = 1; i < data.length; i++) {
+      if (normalizeId(data[i][0]) === normalizedOriginalId) {
+        rowIndex = i;
+        break;
+      }
+    }
+
+    if (rowIndex === -1) {
+      return createResponse({
+        success: false,
+        message: 'Event not found'
+      });
+    }
+
+    // If the Event ID is being changed, make sure it doesn't collide with
+    // a DIFFERENT existing event (the row being edited itself is excluded).
+    if (normalizedNewId !== normalizedOriginalId) {
+      for (var j = 1; j < data.length; j++) {
+        if (j === rowIndex) continue;
+        if (normalizeId(data[j][0]) === normalizedNewId) {
+          return createResponse({
+            success: false,
+            message: 'Event ID already exists. Please use a unique ID.'
+          });
+        }
+      }
+    }
+
+    var updatedRow = [
+      params.eventId,                        // Column A: Event ID
+      params.eventName,                      // Column B: Event Name
+      params.eventDate,                      // Column C: Event Date
+      parseFloat(params.duration),           // Column D: Duration
+      params.department,                     // Column E: Department
+      params.unit || '',                     // Column F: Unit
+      parseInt(params.maxCapacity, 10),      // Column G: Max Capacity
+      data[rowIndex][7] || 0,                // Column H: Current Registrations (unchanged)
+      params.approvalStatus,                 // Column I: Approval Status
+      params.description || '',              // Column J: Description
+      params.venue || '',                    // Column K: Venue
+      params.facilitator || '',              // Column L: Facilitator
+      params.endDate                         // Column M: End Date
+    ];
+
+    cpdSheet.getRange(rowIndex + 1, 1, 1, updatedRow.length).setValues([updatedRow]);
+
+    var message = 'CPD event updated successfully';
+
+    // If the Event ID changed, carry registration/attendance rows over to
+    // the new ID - but ONLY when it's safe to do so.
+    if (normalizedNewId !== normalizedOriginalId) {
+      // Was the old ID shared by another CPD row (the exact duplicate-ID
+      // situation this rename is likely fixing)? If so, a registration row
+      // under the old ID can't be safely attributed to this session vs the
+      // other one - registration has no date of its own to disambiguate by -
+      // so registrations are left untouched and the admin is told why.
+      var oldIdStillSharedByAnotherEvent = false;
+      for (var k = 1; k < data.length; k++) {
+        if (k === rowIndex) continue;
+        if (normalizeId(data[k][0]) === normalizedOriginalId) {
+          oldIdStillSharedByAnotherEvent = true;
+          break;
+        }
+      }
+
+      if (!oldIdStillSharedByAnotherEvent) {
+        var registrationSheet = ss.getSheetByName('registration');
+        if (registrationSheet) {
+          var regData = registrationSheet.getDataRange().getValues();
+          for (var r = 1; r < regData.length; r++) {
+            if (normalizeId(regData[r][2]) === normalizedOriginalId) {
+              registrationSheet.getRange(r + 1, 3).setValue(params.eventId);
+            }
+          }
+        }
+      } else {
+        message += '. Note: the old Event ID was shared by another session, so existing registrations were NOT moved automatically (there is no way to tell which session each registrant belongs to) - please review the "registration" sheet manually if needed.';
+      }
+
+      // Attendance rows DO carry their own date, so they can always be
+      // safely scoped to just this event's date - even when the old ID was
+      // shared by another session, only that OTHER session's attendance
+      // (a different date) is left alone.
+      var attendanceSheet = ss.getSheetByName('Attendance');
+      if (attendanceSheet) {
+        var attData = attendanceSheet.getDataRange().getValues();
+        var thisEventDate = normalizeDateString(params.eventDate);
+        for (var a = 1; a < attData.length; a++) {
+          if (normalizeId(attData[a][2]) === normalizedOriginalId && normalizeDateString(attData[a][4]) === thisEventDate) {
+            attendanceSheet.getRange(a + 1, 3).setValue(params.eventId);
+          }
+        }
+      }
+    }
+
+    return createResponse({
+      success: true,
+      message: message,
+      data: {
+        eventId: params.eventId,
+        eventName: params.eventName
+      }
+    });
+
+  } catch (error) {
+    console.error('Error updating event:', error);
+    return createResponse({
+      success: false,
+      message: 'Error updating event: ' + error.toString()
     });
   }
 }
@@ -2083,6 +2527,9 @@ function getPermissions(role) {
       canViewReports: true,
       canViewLeaders: true,
       canTrackAttendance: true,
+      canManageEvents: true,
+      canManageStaff: true,
+      canViewMyCpdReport: true,
       departmentRestricted: false,
       description: 'Full access to all features'
     },
@@ -2096,6 +2543,9 @@ function getPermissions(role) {
       canViewReports: true,
       canViewLeaders: true,
       canTrackAttendance: true,
+      canManageEvents: true,
+      canManageStaff: true,
+      canViewMyCpdReport: true,
       departmentRestricted: false,
       description: 'Can review Main Page, Dashboard, and Calendar only'
     },
@@ -2109,6 +2559,9 @@ function getPermissions(role) {
       canViewReports: false,
       canViewLeaders: true,
       canTrackAttendance: false,
+      canManageEvents: false,
+      canManageStaff: false,
+      canViewMyCpdReport: true,
       departmentRestricted: true,
       description: 'Can view Main Page, Calendar, and register staff from own department only'
     },
@@ -2122,6 +2575,9 @@ function getPermissions(role) {
       canViewReports: false,
       canViewLeaders: false,
       canTrackAttendance: false,
+      canManageEvents: false,
+      canManageStaff: false,
+      canViewMyCpdReport: true,
       description: 'Can only view Main Page'
     }
   };
